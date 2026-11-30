@@ -641,6 +641,24 @@ namespace FETools
     const std::vector<Vector<number>>  &support_point_values,
     std::vector<number>                &dof_values);
 
+  /**
+   * Compute for each degree of freedom of the finite element @p fe on the
+   * given @p cell the factor +1 or -1 of the respective shape function. For
+   * elements derived from FE_PolyTensor, these are the factors returned by
+   * FE_PolyTensor::get_dof_sign_changes(). For an FESystem, the factors of the
+   * base elements are collected. All other elements get the factor +1 for all
+   * degrees of freedom.
+   *
+   * @p dof_signs is resized to the number of degrees of freedom per cell of
+   * @p fe.
+   */
+  template <int dim, int spacedim>
+  void
+  get_dof_sign_changes(
+    const FiniteElement<dim, spacedim>                         &fe,
+    const typename Triangulation<dim, spacedim>::cell_iterator &cell,
+    std::vector<double>                                        &dof_signs);
+
 
 
   /** @} */

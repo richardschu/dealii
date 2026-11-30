@@ -38,6 +38,7 @@
 #include <deal.II/fe/fe_nedelec.h>
 #include <deal.II/fe/fe_nedelec_sz.h>
 #include <deal.II/fe/fe_nothing.h>
+#include <deal.II/fe/fe_poly_tensor.h>
 #include <deal.II/fe/fe_pyramid_p.h>
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_q_bubbles.h>
@@ -2983,6 +2984,37 @@ namespace FETools
 
     internal::FEToolsConvertHelper::convert_helper<dim, spacedim>(
       finite_element, support_point_values, dof_values);
+  }
+
+
+
+  template <int dim, int spacedim>
+  void
+  get_dof_sign_changes(
+    const FiniteElement<dim, spacedim>                         &fe,
+    const typename Triangulation<dim, spacedim>::cell_iterator &cell,
+    std::vector<double>                                        &dof_signs)
+  {
+    dof_signs.assign(fe.n_dofs_per_cell(), 1.0);
+    // FE_PolyTensor is only instantiated for these combinations
+    if constexpr (dim == spacedim || (dim == 2 && spacedim == 3))
+      if (const auto fe_poly_tensor =
+            dynamic_cast<const FE_PolyTensor<dim, spacedim> *>(&fe))
+        {
+          fe_poly_tensor->get_dof_sign_changes(cell, dof_signs);
+          return;
+        }
+    if (dynamic_cast<const FESystem<dim, spacedim> *>(&fe) != nullptr)
+      {
+        std::vector<std::vector<double>> base_signs(fe.n_base_elements());
+        for (unsigned int b = 0; b < fe.n_base_elements(); ++b)
+          get_dof_sign_changes(fe.base_element(b), cell, base_signs[b]);
+        for (unsigned int i = 0; i < fe.n_dofs_per_cell(); ++i)
+          {
+            const auto index = fe.system_to_base_index(i);
+            dof_signs[i]     = base_signs[index.first.first][index.second];
+          }
+      }
   }
 
 

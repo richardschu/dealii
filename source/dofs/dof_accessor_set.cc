@@ -15,6 +15,7 @@
 #include <deal.II/dofs/dof_levels.h>
 
 #include <deal.II/fe/fe.h>
+#include <deal.II/fe/fe_tools.h>
 
 #include <deal.II/grid/tria_iterator.h>
 
@@ -241,13 +242,35 @@ namespace internal
                (typename DoFCellAccessor<dim, spacedim, lda>::BaseClass::
                   ExcVectorDoesNotMatch()));
 
+        // The sign changes of FETools::get_dof_sign_changes() of this cell
+        // are undone before the prolongation, and the ones of each child are
+        // applied after it.
+        std::vector<double> dof_signs;
+        FETools::get_dof_sign_changes(
+          fe,
+          typename Triangulation<dim, spacedim>::cell_iterator(
+            &cell.get_triangulation(), cell.level(), cell.index()),
+          dof_signs);
+        Vector<number> reference_values(local_values);
+        for (unsigned int i = 0; i < dofs_per_cell; ++i)
+          if (dof_signs[i] < 0.)
+            reference_values[i] = -reference_values[i];
+
         Vector<number> tmp(dofs_per_cell);
 
         for (unsigned int child = 0; child < cell.n_children(); ++child)
           {
             if (tmp.size() > 0)
               fe.get_prolongation_matrix(child, cell.refinement_case())
-                .vmult(tmp, local_values);
+                .vmult(tmp, reference_values);
+            FETools::get_dof_sign_changes(
+              fe,
+              typename Triangulation<dim, spacedim>::cell_iterator(
+                cell.child(child)),
+              dof_signs);
+            for (unsigned int i = 0; i < dofs_per_cell; ++i)
+              if (dof_signs[i] < 0.)
+                tmp[i] = -tmp[i];
             process_by_interpolation(
               *cell.child(child), tmp, values, fe_index, processor);
           }

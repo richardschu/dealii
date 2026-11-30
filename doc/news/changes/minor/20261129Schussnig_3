@@ -1,0 +1,12 @@
+Fixed: DoFCellAccessor::set_dof_values_by_interpolation() and
+DoFCellAccessor::get_interpolated_dof_values() applied the prolongation and
+restriction matrices to the values of the degrees of freedom of H(div) and
+H(curl) conforming elements, e.g., FE_RaviartThomas, FE_RaviartThomasNodal,
+and FE_Nedelec, without taking into account that some of these values change
+sign depending on the orientation of faces and lines. On meshes with such sign
+changes, e.g., the one of GridGenerator::hyper_ball_balanced(),
+SolutionTransfer gave wrong results. This is now fixed. The new function
+FETools::get_dof_sign_changes() returns these signs for any element, including
+FESystem.
+<br>
+(Richard Schussnig, 2026/11/29)

@@ -1,0 +1,16 @@
+
+DEAL::hyper_ball_balanced, 2d
+DEAL::  FE_RaviartThomas<2>(0)                           L2 error coarse 6.353e-01, refined 6.353e-01
+DEAL::  FE_RaviartThomasNodal<2>(0)                      L2 error coarse 6.353e-01, refined 6.353e-01
+DEAL::  FESystem<2>[FE_RaviartThomas<2>(0)-FE_DGQ<2>(0)] L2 error coarse 6.562e-01, refined 6.562e-01
+DEAL::  FE_RaviartThomas<2>(1)                           L2 error coarse 7.983e-02, refined 7.983e-02
+DEAL::  FE_RaviartThomasNodal<2>(1)                      L2 error coarse 1.533e-01, refined 1.533e-01
+DEAL::  FESystem<2>[FE_RaviartThomas<2>(1)-FE_DGQ<2>(1)] L2 error coarse 8.530e-02, refined 8.530e-02
+DEAL::  FE_RaviartThomas<2>(2)                           L2 error coarse 1.197e-02, refined 1.197e-02
+DEAL::  FE_RaviartThomasNodal<2>(2)                      L2 error coarse 1.839e-02, refined 1.839e-02
+DEAL::  FESystem<2>[FE_RaviartThomas<2>(2)-FE_DGQ<2>(2)] L2 error coarse 1.197e-02, refined 1.197e-02
+DEAL::cube with rotated cells, 3d
+DEAL::  FE_RaviartThomas<3>(0)                           L2 error coarse 2.222e-01, refined 2.222e-01
+DEAL::  FE_RaviartThomasNodal<3>(0)                      L2 error coarse 2.222e-01, refined 2.222e-01
+DEAL::  FESystem<3>[FE_RaviartThomas<3>(0)-FE_DGQ<3>(0)] L2 error coarse 2.355e-01, refined 2.355e-01
+DEAL::  FE_Nedelec<3>(1)                                 L2 error coarse 4.555e-02, refined 4.555e-02, back to coarse: max difference 1.658e-15

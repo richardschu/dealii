@@ -15,6 +15,7 @@
 #include <deal.II/dofs/dof_levels.h>
 
 #include <deal.II/fe/fe.h>
+#include <deal.II/fe/fe_tools.h>
 
 #include <deal.II/grid/tria_iterator.h>
 
@@ -178,6 +179,11 @@ DoFCellAccessor<dim, spacedim, lda>::get_interpolated_dof_values(
           // Raviart-Thomas element) which have shape functions that are
           // additive (interior ones) and others that are overwriting (face
           // degrees of freedom that need to be continuous across the face).
+          //
+          // Furthermore, the sign changes of FETools::get_dof_sign_changes()
+          // of each child are undone before the restriction, and the ones of
+          // the mother cell are applied to the result.
+          std::vector<double> dof_signs;
           for (unsigned int child = 0; child < this->n_children(); ++child)
             {
               // get the values from the present child, if necessary by
@@ -187,6 +193,15 @@ DoFCellAccessor<dim, spacedim, lda>::get_interpolated_dof_values(
               this->child(child)->get_interpolated_dof_values(values,
                                                               tmp1,
                                                               fe_index);
+              FETools::get_dof_sign_changes(
+                fe,
+                typename Triangulation<dim, spacedim>::cell_iterator(
+                  this->child(child)),
+                dof_signs);
+              for (unsigned int i = 0; i < dofs_per_cell; ++i)
+                if (dof_signs[i] < 0.)
+                  tmp1[i] = -tmp1[i];
+
               // interpolate these to the mother cell
               fe.get_restriction_matrix(child, this->refinement_case())
                 .vmult(tmp2, tmp1);
@@ -198,6 +213,15 @@ DoFCellAccessor<dim, spacedim, lda>::get_interpolated_dof_values(
                 else if (tmp2(i) != Number())
                   interpolated_values[i] = tmp2(i);
             }
+
+          FETools::get_dof_sign_changes(
+            fe,
+            typename Triangulation<dim, spacedim>::cell_iterator(
+              &this->get_triangulation(), this->level(), this->index()),
+            dof_signs);
+          for (unsigned int i = 0; i < dofs_per_cell; ++i)
+            if (dof_signs[i] < 0.)
+              interpolated_values[i] = -interpolated_values[i];
         }
     }
 }
