@@ -661,6 +661,30 @@ private:
   std::vector<unsigned char> weights_are_compressed;
 
   /**
+   * Factors +1 or -1 that convert the coarse cell values of H(div) and
+   * H(curl) elements into the values of the shape functions on the reference
+   * cell, see FETools::get_dof_sign_changes(). The entries of a batch of
+   * cells start at the position stored in dof_signs_coarse_start. The array
+   * is empty if no sign differs from +1.
+   */
+  AlignedVector<VectorizedArrayType> dof_signs_coarse;
+
+  /**
+   * Same as dof_signs_coarse for the cell-local values of the fine cells.
+   */
+  AlignedVector<VectorizedArrayType> dof_signs_fine;
+
+  /**
+   * CRS-like pointer to the start into the dof_signs_coarse array.
+   */
+  std::vector<unsigned int> dof_signs_coarse_start;
+
+  /**
+   * CRS-like pointer to the start into the dof_signs_fine array.
+   */
+  std::vector<unsigned int> dof_signs_fine_start;
+
+  /**
    * Number of components.
    */
   unsigned int n_components;

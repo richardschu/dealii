@@ -21,6 +21,7 @@
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
 
+#include <deal.II/fe/fe_poly_tensor.h>
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_simplex_p.h>
 #include <deal.II/fe/fe_system.h>
@@ -45,6 +46,7 @@
 #include <boost/algorithm/string/join.hpp>
 
 #include <limits>
+#include <numeric>
 
 DEAL_II_NAMESPACE_OPEN
 
@@ -466,6 +468,39 @@ namespace internal
 
 
   /**
+   * Return whether the shape functions of @p fe carry cell-dependent sign
+   * factors, see FETools::get_dof_sign_changes(). Only elements with a single
+   * base element of multiplicity one are considered.
+   */
+  template <int dim>
+  bool
+  fe_has_dof_sign_changes(const FiniteElement<dim> &fe)
+  {
+    return fe.n_base_elements() == 1 &&
+           fe.n_components() == fe.base_element(0).n_components() &&
+           dynamic_cast<const FE_PolyTensor<dim> *>(&fe.base_element(0)) !=
+             nullptr;
+  }
+
+
+
+  /**
+   * Fill @p dof_signs with the factors of FETools::get_dof_sign_changes() for
+   * the element that @p dof_handler uses on @p cell.
+   */
+  template <int dim>
+  void
+  get_dof_signs(const DoFHandler<dim>                            &dof_handler,
+                const typename Triangulation<dim>::cell_iterator &cell,
+                std::vector<double>                              &dof_signs)
+  {
+    const typename DoFHandler<dim>::cell_iterator dof_cell(*cell, &dof_handler);
+    FETools::get_dof_sign_changes(dof_cell->get_fe(), cell, dof_signs);
+  }
+
+
+
+  /**
    * A class behaving like DoFCellAccessor. Intended to be used for locally
    * relevant cell as a wrapper around DoFCellAccessor and for other cells
    * behaving as if the cell would be available.
@@ -481,11 +516,14 @@ namespace internal
       const std::function<void(std::vector<types::global_dof_index> &)>
                                           &get_dof_indices_function,
       const std::function<unsigned int()> &active_fe_index_function,
-      const std::function<std::uint8_t()> &refinement_case_function)
+      const std::function<std::uint8_t()> &refinement_case_function,
+      const std::function<void(std::vector<double> &)> &get_dof_signs_function =
+        {})
       : has_children_function(has_children_function)
       , get_dof_indices_function(get_dof_indices_function)
       , active_fe_index_function(active_fe_index_function)
       , refinement_case_function(refinement_case_function)
+      , get_dof_signs_function(get_dof_signs_function)
     {}
 
     /**
@@ -522,6 +560,16 @@ namespace internal
       return refinement_case_function();
     }
 
+    /**
+     * Get the factors of FETools::get_dof_sign_changes() of the cell.
+     */
+    void
+    get_dof_signs(std::vector<double> &dof_signs) const
+    {
+      Assert(get_dof_signs_function, ExcNotImplemented());
+      get_dof_signs_function(dof_signs);
+    }
+
   private:
     /**
      * Lambda function returning whether cell has children.
@@ -543,6 +591,11 @@ namespace internal
      * Lambda function returning the refinement choice.
      */
     const std::function<std::uint8_t()> refinement_case_function;
+
+    /**
+     * Lambda function returning the dof sign factors.
+     */
+    const std::function<void(std::vector<double> &)> get_dof_signs_function;
   };
 
 
@@ -624,6 +677,11 @@ namespace internal
         []() {
           DEAL_II_ASSERT_UNREACHABLE();
           return 0;
+        },
+        [this, cell](std::vector<double> &dof_signs) {
+          get_dof_signs(this->dof_handler_fine,
+                        typename Triangulation<dim>::cell_iterator(cell),
+                        dof_signs);
         });
     }
 
@@ -723,6 +781,17 @@ namespace internal
         []() {
           DEAL_II_ASSERT_UNREACHABLE(); // only children have the correct info
           return 0;
+        },
+        [this, cell](std::vector<double> &dof_signs) {
+          if (this->mg_level_fine == numbers::invalid_unsigned_int)
+            get_dof_signs(dof_handler_fine,
+                          dof_handler_fine.get_triangulation()
+                            .create_cell_iterator(cell->id()),
+                          dof_signs);
+          else
+            get_dof_signs(dof_handler_fine,
+                          typename Triangulation<dim>::cell_iterator(cell),
+                          dof_signs);
         });
     }
 
@@ -778,6 +847,19 @@ namespace internal
             {
               return cell->refinement_case();
             }
+        },
+        [this, cell, c](std::vector<double> &dof_signs) {
+          if (this->mg_level_fine == numbers::invalid_unsigned_int)
+            get_dof_signs(dof_handler_fine,
+                          dof_handler_fine.get_triangulation()
+                            .create_cell_iterator(cell->id())
+                            ->child(c),
+                          dof_signs);
+          else
+            get_dof_signs(dof_handler_fine,
+                          typename Triangulation<dim>::cell_iterator(
+                            cell->child(c)),
+                          dof_signs);
         });
     }
 
@@ -866,6 +948,7 @@ namespace internal
 
       {
         std::vector<types::global_dof_index> indices;
+        std::vector<double>                  dof_signs;
 
         for (const auto &i : targets_with_indexset)
           {
@@ -900,6 +983,16 @@ namespace internal
                 else
                   buffer.push_back(numbers::invalid_dof_index);
                 buffer.insert(buffer.end(), indices.begin(), indices.end());
+
+                if (fe_has_dof_sign_changes(cell->get_fe()))
+                  {
+                    get_dof_signs(dof_handler_fine,
+                                  typename Triangulation<dim>::cell_iterator(
+                                    cell),
+                                  dof_signs);
+                    for (const double sign : dof_signs)
+                      buffer.push_back(sign < 0. ? 1 : 0);
+                  }
               }
 
             requests.emplace_back();
@@ -975,9 +1068,20 @@ namespace internal
 
                 for (unsigned int j = 0; j < indices.size(); ++j, ++k)
                   indices[j] = buffer[k];
+
+                std::vector<double> dof_signs;
+                if (fe_has_dof_sign_changes(
+                      dof_handler_fine.get_fe(active_fe_index)))
+                  {
+                    dof_signs.resize(indices.size());
+                    for (unsigned int j = 0; j < indices.size(); ++j, ++k)
+                      dof_signs[j] = buffer[k] == 1 ? -1. : 1.;
+                  }
+
                 remote_cell_info_map[ids[i]] = {active_fe_index,
                                                 indices,
-                                                refinement_case};
+                                                refinement_case,
+                                                dof_signs};
               }
           }
 
@@ -1069,6 +1173,18 @@ namespace internal
           AssertThrow(false,
                       ExcNotImplemented()); // only children hold correct info
           return 0;
+        },
+        [cell, is_cell_locally_owned, is_cell_remotely_owned, id, this](
+          std::vector<double> &dof_signs) {
+          if (is_cell_locally_owned)
+            get_dof_signs(dof_handler_fine,
+                          dof_handler_fine.get_triangulation()
+                            .create_cell_iterator(cell->id()),
+                          dof_signs);
+          else if (is_cell_remotely_owned)
+            dof_signs = std::get<3>(remote_cell_info_map.at(id));
+          else
+            AssertThrow(false, ExcNotImplemented()); // should not happen!
         });
     }
 
@@ -1147,6 +1263,19 @@ namespace internal
             }
           // return no refinement
           return RefinementCase<dim>(0);
+        },
+        [cell, is_cell_locally_owned, is_cell_remotely_owned, c, id, this](
+          std::vector<double> &dof_signs) {
+          if (is_cell_locally_owned)
+            get_dof_signs(dof_handler_fine,
+                          dof_handler_fine.get_triangulation()
+                            .create_cell_iterator(cell->id())
+                            ->child(c),
+                          dof_signs);
+          else if (is_cell_remotely_owned)
+            dof_signs = std::get<3>(remote_cell_info_map.at(id));
+          else
+            AssertThrow(false, ExcNotImplemented()); // should not happen!
         });
     }
 
@@ -1167,7 +1296,8 @@ namespace internal
     std::map<types::global_cell_index,
              std::tuple<unsigned int,
                         std::vector<types::global_dof_index>,
-                        std::uint8_t>>
+                        std::uint8_t,
+                        std::vector<double>>>
       remote_cell_info_map;
   };
 
@@ -1561,6 +1691,76 @@ namespace internal
 
 
 
+    /**
+     * Store the sign factors of the cells, given in the order of the
+     * cell-local index arrays, batch by batch.
+     */
+    template <int dim, typename Number, typename MemorySpace>
+    static void
+    setup_dof_signs(
+      const std::vector<double> &dof_signs_coarse_cells,
+      const std::vector<double> &dof_signs_fine_cells,
+      MGTwoLevelTransfer<
+        dim,
+        LinearAlgebra::distributed::Vector<Number, MemorySpace>> &transfer)
+    {
+      transfer.dof_signs_coarse.clear();
+      transfer.dof_signs_fine.clear();
+      transfer.dof_signs_coarse_start.clear();
+      transfer.dof_signs_fine_start.clear();
+
+      const auto is_negative = [](const double sign) { return sign < 0.; };
+      if (std::none_of(dof_signs_coarse_cells.begin(),
+                       dof_signs_coarse_cells.end(),
+                       is_negative) &&
+          std::none_of(dof_signs_fine_cells.begin(),
+                       dof_signs_fine_cells.end(),
+                       is_negative))
+        return;
+
+      const unsigned int n_lanes = VectorizedArray<Number>::size();
+
+      unsigned int offset_coarse = 0;
+      unsigned int offset_fine   = 0;
+      for (const auto &scheme : transfer.schemes)
+        for (unsigned int cell = 0; cell < scheme.n_coarse_cells;
+             cell += n_lanes)
+          {
+            const unsigned int n_lanes_filled =
+              std::min(n_lanes, scheme.n_coarse_cells - cell);
+
+            const unsigned int start_coarse = transfer.dof_signs_coarse.size();
+            transfer.dof_signs_coarse_start.push_back(start_coarse);
+            transfer.dof_signs_coarse.resize_fast(
+              start_coarse + scheme.n_dofs_per_cell_coarse);
+            const unsigned int start_fine = transfer.dof_signs_fine.size();
+            transfer.dof_signs_fine_start.push_back(start_fine);
+            transfer.dof_signs_fine.resize_fast(start_fine +
+                                                scheme.n_dofs_per_cell_fine);
+
+            for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse; ++i)
+              transfer.dof_signs_coarse[start_coarse + i] = Number(1.);
+            for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine; ++i)
+              transfer.dof_signs_fine[start_fine + i] = Number(1.);
+
+            for (unsigned int v = 0; v < n_lanes_filled; ++v)
+              {
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse;
+                     ++i, ++offset_coarse)
+                  transfer.dof_signs_coarse[start_coarse + i][v] =
+                    dof_signs_coarse_cells[offset_coarse];
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine;
+                     ++i, ++offset_fine)
+                  transfer.dof_signs_fine[start_fine + i][v] =
+                    dof_signs_fine_cells[offset_fine];
+              }
+          }
+      AssertDimension(offset_coarse, dof_signs_coarse_cells.size());
+      AssertDimension(offset_fine, dof_signs_fine_cells.size());
+    }
+
+
+
   public:
     template <int dim, typename Number>
     static std::shared_ptr<const Utilities::MPI::Partitioner>
@@ -1709,6 +1909,12 @@ namespace internal
 
       transfer.n_components = fe_fine.n_components();
 
+      // the vector components of elements like FE_RaviartThomasNodal are
+      // coupled within the element, so we treat all dofs as one block
+      const bool needs_dof_signs = fe_has_dof_sign_changes(fe_fine);
+      if (needs_dof_signs)
+        transfer.n_components = 1;
+
       // helper function: to process the fine level cells; function @p fu_non_refined is
       // performed on cells that are not refined and @fu_refined is performed on
       // children of cells that are refined
@@ -1785,7 +1991,9 @@ namespace internal
       transfer.schemes[0].degree_fine          = fe_coarse.degree;
 
       // continuous or discontinuous
-      transfer.fine_element_is_continuous  = fe_fine.n_dofs_per_vertex() > 0;
+      transfer.fine_element_is_continuous =
+        fe_fine.n_dofs_per_vertex() > 0 ||
+        (needs_dof_signs && fe_fine.n_dofs_per_face(0) > 0);
       std::uint8_t current_refinement_case = static_cast<std::uint8_t>(-1);
 
       // count coarse cells for each scheme (0, 1, ...)
@@ -1836,7 +2044,7 @@ namespace internal
                                  is_feq ? fe_fine.degree : (fe_fine.degree + 1),
                                  fe_fine.degree) :
           get_child_offsets_general<dim>(
-            transfer.schemes[0].n_dofs_per_cell_coarse, fe_fine.n_components());
+            transfer.schemes[0].n_dofs_per_cell_coarse, transfer.n_components);
 
       std::vector<unsigned int> n_dof_indices_fine(transfer.schemes.size() + 1);
       std::vector<unsigned int> n_dof_indices_coarse(transfer.schemes.size() +
@@ -1857,10 +2065,25 @@ namespace internal
           n_dof_indices_coarse[i + 1] += n_dof_indices_coarse[i];
         }
 
+      // sign factors of the cell-local values in the order of the cell-local
+      // index arrays, see FETools::get_dof_sign_changes()
+      std::vector<double> dof_signs_coarse_cells;
+      std::vector<double> dof_signs_fine_cells;
+      if (needs_dof_signs)
+        {
+          dof_signs_coarse_cells.resize(n_dof_indices_coarse.back());
+          dof_signs_fine_cells.resize(n_dof_indices_fine.back());
+        }
+
+      // numbering of the dofs within the cell-local index arrays, relative
+      // to the numbering of the element
+      std::vector<unsigned int> cell_local_numbering;
+
       // indices
       {
         std::vector<types::global_dof_index> local_dof_indices(
           transfer.schemes[0].n_dofs_per_cell_coarse);
+        std::vector<double> dof_signs;
 
         // ---------------------- lexicographic_numbering ----------------------
         std::vector<unsigned int> lexicographic_numbering_fine;
@@ -1885,6 +2108,8 @@ namespace internal
             shape_info.reinit(dummy_quadrature, fe_coarse, 0);
             lexicographic_numbering_coarse = shape_info.lexicographic_numbering;
           }
+        if (needs_dof_signs)
+          cell_local_numbering = lexicographic_numbering_fine;
 
         // ------------------------------ indices ------------------------------
         std::vector<types::global_dof_index> level_dof_indices_coarse(
@@ -1918,6 +2143,38 @@ namespace internal
         std::vector<unsigned int> cell_no(transfer.schemes.size(), 0);
         for (unsigned int i = 1; i < transfer.schemes.size(); ++i)
           cell_no[i] = cell_no[i - 1] + transfer.schemes[i - 1].n_coarse_cells;
+        const std::vector<unsigned int> first_cell_no = cell_no;
+
+        // store the sign factors of a coarse cell and of a fine cell (or a
+        // child c of the coarse cell) in the order of the index arrays
+        const auto store_coarse_signs = [&](const auto        &cell_coarse,
+                                            const unsigned int scheme_index) {
+          get_dof_signs(dof_handler_coarse,
+                        typename Triangulation<dim>::cell_iterator(cell_coarse),
+                        dof_signs);
+          const unsigned int n = transfer.schemes[0].n_dofs_per_cell_coarse;
+          const unsigned int offset = cell_no[scheme_index] * n;
+          for (unsigned int i = 0; i < n; ++i)
+            dof_signs_coarse_cells[offset + i] =
+              dof_signs[lexicographic_numbering_coarse[i]];
+        };
+        const auto store_fine_signs = [&](const auto        &cell_fine,
+                                          const unsigned int scheme_index,
+                                          const unsigned int c) {
+          cell_fine.get_dof_signs(dof_signs);
+          const unsigned int offset =
+            n_dof_indices_fine[scheme_index] +
+            (cell_no[scheme_index] - first_cell_no[scheme_index]) *
+              transfer.schemes[scheme_index].n_dofs_per_cell_fine;
+          for (unsigned int i = 0;
+               i < transfer.schemes[0].n_dofs_per_cell_coarse;
+               ++i)
+            dof_signs_fine_cells[offset +
+                                 (scheme_index == 0 ?
+                                    i :
+                                    cell_local_children_indices[c][i])] =
+              dof_signs[lexicographic_numbering_fine[i]];
+        };
 
         process_cells(
           [&](const auto &cell_coarse, const auto &cell_fine) {
@@ -1945,6 +2202,12 @@ namespace internal
                 cell_no[0], level_dof_indices_coarse, {});
             }
 
+            if (needs_dof_signs)
+              {
+                store_coarse_signs(cell_coarse, 0);
+                store_fine_signs(cell_fine, 0, 0);
+              }
+
             // move pointers
             {
               ++cell_no[0];
@@ -1968,7 +2231,13 @@ namespace internal
 
                 level_dof_indices_fine.assign(level_dof_indices_fine.size(),
                                               numbers::invalid_dof_index);
+
+                if (needs_dof_signs)
+                  store_coarse_signs(cell_coarse, refinement_case);
               }
+
+            if (needs_dof_signs)
+              store_fine_signs(cell_fine, refinement_case, c);
 
             // child
             {
@@ -2126,6 +2395,16 @@ namespace internal
                 const auto        &fe              = fe_fine.base_element(0);
                 const unsigned int n_dofs_per_cell = fe.n_dofs_per_cell();
 
+                if (cell_local_numbering.empty())
+                  {
+                    cell_local_numbering.resize(n_dofs_per_cell);
+                    std::iota(cell_local_numbering.begin(),
+                              cell_local_numbering.end(),
+                              0U);
+                  }
+                AssertDimension(cell_local_numbering.size(), n_dofs_per_cell);
+                const auto &num = cell_local_numbering;
+
                 {
                   transfer.schemes[transfer_scheme_index]
                     .prolongation_matrix.resize(
@@ -2149,7 +2428,8 @@ namespace internal
                             .prolongation_matrix
                               [i * n_dofs_per_cell *
                                  GeometryInfo<dim>::max_children_per_cell +
-                               j + c * n_dofs_per_cell] = matrix(j, i);
+                               j + c * n_dofs_per_cell] =
+                            matrix(num[j], num[i]);
                     }
                 }
                 {
@@ -2173,7 +2453,8 @@ namespace internal
                             .restriction_matrix
                               [i * n_dofs_per_cell *
                                  GeometryInfo<dim>::max_children_per_cell +
-                               j + c * n_dofs_per_cell] += matrix(i, j);
+                               j + c * n_dofs_per_cell] +=
+                            matrix(num[i], num[j]);
                     }
                 }
               }
@@ -2183,6 +2464,9 @@ namespace internal
       // ------------------------------- weights -------------------------------
       if (transfer.fine_element_is_continuous)
         setup_weights(constraints_fine, transfer, is_feq);
+
+      // ------------------------------ dof signs ------------------------------
+      setup_dof_signs(dof_signs_coarse_cells, dof_signs_fine_cells, transfer);
     }
 
 
@@ -2194,7 +2478,9 @@ namespace internal
       const FiniteElement<dim> &fe_coarse,
       typename MGTwoLevelTransfer<
         dim,
-        LinearAlgebra::distributed::Vector<Number>>::MGTransferScheme &scheme)
+        LinearAlgebra::distributed::Vector<Number>>::MGTransferScheme &scheme,
+      const std::vector<unsigned int> &numbering_fine   = {},
+      const std::vector<unsigned int> &numbering_coarse = {})
     {
       AssertDimension(fe_fine.n_base_elements(), 1);
       AssertDimension(fe_coarse.n_base_elements(), 1);
@@ -2272,6 +2558,14 @@ namespace internal
                (fe_fine.n_dofs_per_cell() != 0 &&
                 fe_coarse.n_dofs_per_cell() != 0))
         {
+          // numbering of the cell-local values relative to the element
+          const auto num_fine = [&](const unsigned int i) {
+            return numbering_fine.empty() ? i : numbering_fine[i];
+          };
+          const auto num_coarse = [&](const unsigned int i) {
+            return numbering_coarse.empty() ? i : numbering_coarse[i];
+          };
+
           FullMatrix<double> matrix(fe_fine_scalar.n_dofs_per_cell(),
                                     fe_coarse_scalar.n_dofs_per_cell());
           FETools::get_projection_matrix(fe_coarse_scalar,
@@ -2281,7 +2575,8 @@ namespace internal
 
           for (unsigned int i = 0, k = 0; i < matrix.n(); ++i)
             for (unsigned int j = 0; j < matrix.m(); ++j, ++k)
-              scheme.prolongation_matrix[k] = matrix(j, i);
+              scheme.prolongation_matrix[k] =
+                matrix(num_fine(j), num_coarse(i));
 
           matrix.reinit(fe_coarse_scalar.n_dofs_per_cell(),
                         fe_fine_scalar.n_dofs_per_cell());
@@ -2292,7 +2587,7 @@ namespace internal
 
           for (unsigned int i = 0, k = 0; i < matrix.m(); ++i)
             for (unsigned int j = 0; j < matrix.n(); ++j, ++k)
-              scheme.restriction_matrix[k] = matrix(i, j);
+              scheme.restriction_matrix[k] = matrix(num_coarse(i), num_fine(j));
         }
     }
 
@@ -2358,12 +2653,25 @@ namespace internal
       transfer.n_components =
         dof_handler_fine.get_fe_collection().n_components();
 
+      // the vector components of elements like FE_RaviartThomasNodal are
+      // coupled within the element, so we treat all dofs as one block
+      const bool needs_dof_signs =
+        std::any_of(dof_handler_fine.get_fe_collection().begin(),
+                    dof_handler_fine.get_fe_collection().end(),
+                    [](const auto &fe) { return fe_has_dof_sign_changes(fe); });
+      if (needs_dof_signs)
+        transfer.n_components = 1;
+
+      const auto fe_is_continuous = [](const auto &fe) {
+        return fe.n_dofs_per_vertex() > 0 ||
+               (fe_has_dof_sign_changes(fe) && fe.n_dofs_per_face(0) > 0);
+      };
+
       transfer.fine_element_is_continuous =
         std::all_of(dof_handler_fine.get_fe_collection().begin(),
                     dof_handler_fine.get_fe_collection().end(),
-                    [](const auto &fe) {
-                      return fe.n_dofs_per_cell() == 0 ||
-                             fe.n_dofs_per_vertex() > 0;
+                    [&](const auto &fe) {
+                      return fe.n_dofs_per_cell() == 0 || fe_is_continuous(fe);
                     });
 
       if constexpr (running_in_debug_mode())
@@ -2371,9 +2679,9 @@ namespace internal
           const bool fine_element_is_discontinuous =
             std::all_of(dof_handler_fine.get_fe_collection().begin(),
                         dof_handler_fine.get_fe_collection().end(),
-                        [](const auto &fe) {
+                        [&](const auto &fe) {
                           return fe.n_dofs_per_cell() == 0 ||
-                                 fe.n_dofs_per_vertex() == 0;
+                                 fe_is_continuous(fe) == false;
                         });
 
           Assert(transfer.fine_element_is_continuous !=
@@ -2450,11 +2758,17 @@ namespace internal
       std::vector<unsigned int> n_dof_indices_coarse(fe_index_pairs.size() + 1);
       std::vector<unsigned int> cell_no(fe_index_pairs.size() + 1, 0);
 
+      std::vector<std::vector<unsigned int>> lexicographic_numbering_fine(
+        fe_index_pairs.size());
+      std::vector<std::vector<unsigned int>> lexicographic_numbering_coarse(
+        fe_index_pairs.size());
+
+      // sign factors of the cell-local values in the order of the cell-local
+      // index arrays, see FETools::get_dof_sign_changes()
+      std::vector<double> dof_signs_coarse_cells;
+      std::vector<double> dof_signs_fine_cells;
+
       {
-        std::vector<std::vector<unsigned int>> lexicographic_numbering_fine(
-          fe_index_pairs.size());
-        std::vector<std::vector<unsigned int>> lexicographic_numbering_coarse(
-          fe_index_pairs.size());
         std::vector<std::vector<types::global_dof_index>>
           local_dof_indices_coarse(fe_index_pairs.size());
         std::vector<std::vector<types::global_dof_index>>
@@ -2544,6 +2858,14 @@ namespace internal
             cell_no[i + 1] += cell_no[i];
           }
 
+        if (needs_dof_signs)
+          {
+            dof_signs_coarse_cells.resize(n_dof_indices_coarse.back());
+            dof_signs_fine_cells.resize(n_dof_indices_fine.back());
+          }
+        const std::vector<unsigned int> first_cell_no = cell_no;
+        std::vector<double>             dof_signs;
+
         // ------------------------------ indices  -----------------------------
 
         transfer.constraint_info_coarse.reinit(
@@ -2592,6 +2914,32 @@ namespace internal
               cell_no[fe_pair_no], local_dof_indices_fine_lex[fe_pair_no], {});
           }
 
+          if (needs_dof_signs)
+            {
+              const auto        &scheme = transfer.schemes[fe_pair_no];
+              const unsigned int cell_in_scheme =
+                cell_no[fe_pair_no] - first_cell_no[fe_pair_no];
+
+              get_dof_signs(dof_handler_coarse,
+                            typename Triangulation<dim>::cell_iterator(
+                              cell_coarse),
+                            dof_signs);
+              for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse; ++i)
+                dof_signs_coarse_cells[n_dof_indices_coarse[fe_pair_no] +
+                                       cell_in_scheme *
+                                         scheme.n_dofs_per_cell_coarse +
+                                       i] =
+                  dof_signs[lexicographic_numbering_coarse[fe_pair_no][i]];
+
+              cell_fine->get_dof_signs(dof_signs);
+              for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine; ++i)
+                dof_signs_fine_cells[n_dof_indices_fine[fe_pair_no] +
+                                     cell_in_scheme *
+                                       scheme.n_dofs_per_cell_fine +
+                                     i] =
+                  dof_signs[lexicographic_numbering_fine[fe_pair_no][i]];
+            }
+
           // move pointers
           {
             cell_no[fe_pair_no]++;
@@ -2614,11 +2962,20 @@ namespace internal
         compute_prolongation_and_restriction_matrices<dim, Number>(
           dof_handler_fine.get_fe(fe_index_pair_.first.second),
           dof_handler_coarse.get_fe(fe_index_pair_.first.first),
-          transfer.schemes[fe_index_pair_.second]);
+          transfer.schemes[fe_index_pair_.second],
+          needs_dof_signs ?
+            lexicographic_numbering_fine[fe_index_pair_.second] :
+            std::vector<unsigned int>(),
+          needs_dof_signs ?
+            lexicographic_numbering_coarse[fe_index_pair_.second] :
+            std::vector<unsigned int>());
 
       // ------------------------------- weights -------------------------------
       if (transfer.fine_element_is_continuous)
         setup_weights(constraints_fine, transfer, is_feq);
+
+      // ------------------------------ dof signs ------------------------------
+      setup_dof_signs(dof_signs_coarse_cells, dof_signs_fine_cells, transfer);
     }
   };
 
@@ -3058,6 +3415,11 @@ MGTwoLevelTransfer<dim, VectorType>::prolongate_and_add_internal(
               constraint_info_coarse.apply_hanging_node_constraints(
                 cell_counter, n_lanes_filled, false, evaluation_data_coarse);
 
+              if (dof_signs_coarse.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse; ++i)
+                  evaluation_data_coarse[i] *=
+                    dof_signs_coarse[dof_signs_coarse_start[batch_counter] + i];
+
               // ---------------------------- coarse ---------------------------
               if (needs_interpolation)
                 for (int c = n_components - 1; c >= 0; --c)
@@ -3097,6 +3459,11 @@ MGTwoLevelTransfer<dim, VectorType>::prolongate_and_add_internal(
                          ++i)
                       evaluation_data_fine[i] *= cell_weights[i];
                 }
+
+              if (dof_signs_fine.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine; ++i)
+                  evaluation_data_fine[i] *=
+                    dof_signs_fine[dof_signs_fine_start[batch_counter] + i];
 
               // add into dst vector
               internal::VectorDistributorLocalToGlobal<Number,
@@ -3268,6 +3635,11 @@ MGTwoLevelTransfer<dim, VectorType>::restrict_and_add_internal(
                       evaluation_data_fine[i] *= cell_weights[i];
                 }
 
+              if (dof_signs_fine.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine; ++i)
+                  evaluation_data_fine[i] *=
+                    dof_signs_fine[dof_signs_fine_start[batch_counter] + i];
+
               // ------------------------------ fine ---------------------------
               if (needs_interpolation)
                 for (int c = n_components - 1; c >= 0; --c)
@@ -3295,6 +3667,10 @@ MGTwoLevelTransfer<dim, VectorType>::restrict_and_add_internal(
               internal::VectorDistributorLocalToGlobal<Number,
                                                        VectorizedArrayType>
                 writer;
+              if (dof_signs_coarse.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse; ++i)
+                  evaluation_data_coarse[i] *=
+                    dof_signs_coarse[dof_signs_coarse_start[batch_counter] + i];
               constraint_info_coarse.apply_hanging_node_constraints(
                 cell_counter, n_lanes_filled, true, evaluation_data_coarse);
               constraint_info_coarse.read_write_operation(
@@ -3402,7 +3778,8 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
       AlignedVector<VectorizedArrayType> evaluation_data_fine;
       AlignedVector<VectorizedArrayType> evaluation_data_coarse;
 
-      unsigned int cell_counter = 0;
+      unsigned int cell_counter  = 0;
+      unsigned int batch_counter = 0;
 
       for (const auto &scheme : schemes)
         {
@@ -3413,6 +3790,7 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
               scheme.n_dofs_per_cell_coarse == 0)
             {
               cell_counter += scheme.n_coarse_cells;
+              batch_counter += (scheme.n_coarse_cells + n_lanes - 1) / n_lanes;
 
               continue;
             }
@@ -3433,7 +3811,7 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
             scheme.n_dofs_per_cell_coarse / n_components;
 
           for (unsigned int cell = 0; cell < scheme.n_coarse_cells;
-               cell += n_lanes)
+               cell += n_lanes, ++batch_counter)
             {
               const unsigned int n_lanes_filled =
                 (cell + n_lanes > scheme.n_coarse_cells) ?
@@ -3450,6 +3828,11 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
                 n_lanes_filled,
                 scheme.n_dofs_per_cell_fine,
                 false);
+
+              if (dof_signs_fine.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_fine; ++i)
+                  evaluation_data_fine[i] *=
+                    dof_signs_fine[dof_signs_fine_start[batch_counter] + i];
 
               // ------------------------------ fine ---------------------------
               if (needs_interpolation)
@@ -3472,6 +3855,11 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
               else
                 evaluation_data_coarse = evaluation_data_fine; // TODO
               // ----------------------------- coarse --------------------------
+
+              if (dof_signs_coarse.size() > 0)
+                for (unsigned int i = 0; i < scheme.n_dofs_per_cell_coarse; ++i)
+                  evaluation_data_coarse[i] *=
+                    dof_signs_coarse[dof_signs_coarse_start[batch_counter] + i];
 
               // write into dst vector (similar to
               // FEEvaluation::set_dof_values_plain())
@@ -3823,6 +4211,8 @@ MGTwoLevelTransfer<dim, VectorType>::reinit(
   const FiniteElement<dim> &fe_fine = dof_fine.get_fe();
 
   AssertDimension(fe_fine.n_components(), dof_coarse.get_fe().n_components());
+  Assert(internal::fe_has_dof_sign_changes(fe_fine) == false,
+         ExcNotImplemented());
   this->n_components = fe_fine.n_components();
 
   // Compute the link between cells on matrix_free_coarse and
@@ -3972,6 +4362,10 @@ MGTwoLevelTransfer<dim, VectorType>::memory_consumption() const
   size += weights.memory_consumption();
   size += MemoryConsumption::memory_consumption(weights_start);
   size += MemoryConsumption::memory_consumption(weights_are_compressed);
+  size += dof_signs_coarse.memory_consumption();
+  size += dof_signs_fine.memory_consumption();
+  size += MemoryConsumption::memory_consumption(dof_signs_coarse_start);
+  size += MemoryConsumption::memory_consumption(dof_signs_fine_start);
   size += constraint_info_coarse.memory_consumption();
   size += constraint_info_fine.memory_consumption();
 

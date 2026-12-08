@@ -1,0 +1,19 @@
+
+DEAL::levels FE_RaviartThomasNodal<2>(0) values: ok, transpose: ok
+DEAL::active, signs: yes FE_RaviartThomasNodal<2>(0) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<2>(1) values: ok, transpose: ok
+DEAL::active, signs: yes FE_RaviartThomasNodal<2>(1) values: ok, transpose: ok
+DEAL::polynomial FE_RaviartThomasNodal<2>(1) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<2>(2) values: ok, transpose: ok
+DEAL::active, signs: yes FE_RaviartThomasNodal<2>(2) values: ok, transpose: ok
+DEAL::polynomial FE_RaviartThomasNodal<2>(2) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<3>(0) values: ok, transpose: ok
+DEAL::active, signs: no FE_RaviartThomasNodal<3>(0) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
+DEAL::active, signs: no FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
+DEAL::polynomial FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<3>(0) values: ok, transpose: ok
+DEAL::active, signs: yes FE_RaviartThomasNodal<3>(0) values: ok, transpose: ok
+DEAL::levels FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
+DEAL::active, signs: yes FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
+DEAL::polynomial FE_RaviartThomasNodal<3>(1) values: ok, transpose: ok
