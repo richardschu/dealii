@@ -19,7 +19,9 @@
 #include <deal.II/fe/fe_simplex_bdm.h>
 #include <deal.II/fe/fe_tools.h>
 
+#include <deal.II/grid/grid_generator.h>
 #include <deal.II/grid/reference_cell.h>
+#include <deal.II/grid/tria.h>
 
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/vector.h>
@@ -578,41 +580,71 @@ FE_SimplexBDM<dim, spacedim>::get_prolongation_matrix(
 
       auto &this_nonconst = const_cast<FE_SimplexBDM<dim, spacedim> &>(*this);
 
-      if (dim == 2)
+      // The embedding is computed without the sign changes of the faces of
+      // the children within the refined reference cell: the parent shape
+      // functions are pulled back to the reference cell of each child with
+      // the contravariant Piola transformation, u_child(x) = det(A) A^{-1}
+      // u(A x + b), and the degrees of freedom of the child are applied.
+      const ReferenceCell<dim> reference_cell = this->reference_cell();
+      const unsigned int       n              = this->n_dofs_per_cell();
+      const unsigned int       first =
+        (dim == 3) ?
+          static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_68) :
+          static_cast<unsigned int>(RefinementCase<dim>::isotropic_refinement);
+      const unsigned int last =
+        (dim == 3) ?
+          static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_49) :
+          static_cast<unsigned int>(RefinementCase<dim>::isotropic_refinement);
+      for (unsigned int ref_case = first; ref_case <= last; ++ref_case)
         {
-          std::vector<std::vector<FullMatrix<double>>> isotropic_matrices(
+          Triangulation<dim> tria;
+          GridGenerator::reference_cell(tria, reference_cell);
+          tria.begin_active()->set_refine_flag(
             RefinementCase<dim>::isotropic_refinement);
-          isotropic_matrices.back().resize(
-            this->reference_cell().n_children(
-              RefinementCase<dim>(refinement_case)),
-            FullMatrix<double>(this->n_dofs_per_cell(),
-                               this->n_dofs_per_cell()));
+          if (dim == 3)
+            tria.begin_active()->set_refine_choice(ref_case);
+          tria.execute_coarsening_and_refinement();
 
-          FETools::compute_embedding_matrices(*this, isotropic_matrices, true);
+          std::vector<FullMatrix<double>> matrices;
+          for (const auto &child_cell : tria.begin(0)->child_iterators())
+            {
+              Tensor<2, dim> A;
+              for (unsigned int d = 0; d < dim; ++d)
+                for (unsigned int e = 0; e < dim; ++e)
+                  A[e][d] =
+                    child_cell->vertex(d + 1)[e] - child_cell->vertex(0)[e];
+              const Point<dim>     b     = child_cell->vertex(0);
+              const Tensor<2, dim> piola = determinant(A) * invert(A);
 
-          this_nonconst.prolongation[refinement_case - 1] =
-            std::move(isotropic_matrices.back());
+              FullMatrix<double>          P(n, n);
+              std::vector<Vector<double>> values(
+                this->generalized_support_points.size(), Vector<double>(dim));
+              std::vector<double> dof_values(n);
+              for (unsigned int j = 0; j < n; ++j)
+                {
+                  for (unsigned int q = 0;
+                       q < this->generalized_support_points.size();
+                       ++q)
+                    {
+                      const Point<dim> x =
+                        Point<dim>(A * this->generalized_support_points[q]) + b;
+                      Tensor<1, dim> u;
+                      for (unsigned int c = 0; c < dim; ++c)
+                        u[c] = this->shape_value_component(j, x, c);
+                      const Tensor<1, dim> u_child = piola * u;
+                      for (unsigned int c = 0; c < dim; ++c)
+                        values[q](c) = u_child[c];
+                    }
+                  this->convert_generalized_support_point_values_to_dof_values(
+                    values, dof_values);
+                  for (unsigned int i = 0; i < n; ++i)
+                    P(i, j) =
+                      std::abs(dof_values[i]) > 1e-12 ? dof_values[i] : 0.;
+                }
+              matrices.push_back(std::move(P));
+            }
+          this_nonconst.prolongation[ref_case - 1] = std::move(matrices);
         }
-      else if (dim == 3)
-        {
-          std::vector<std::vector<FullMatrix<double>>> matrices(
-            static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_49),
-            std::vector<FullMatrix<double>>(
-              this->reference_cell().n_children(
-                RefinementCase<dim>(refinement_case)),
-              FullMatrix<double>(this->n_dofs_per_cell(),
-                                 this->n_dofs_per_cell())));
-          FETools::compute_embedding_matrices(*this, matrices, true);
-          for (unsigned int refinement_direction = static_cast<unsigned int>(
-                 IsotropicRefinementChoice::cut_tet_68);
-               refinement_direction <=
-               static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_49);
-               refinement_direction++)
-            this_nonconst.prolongation[refinement_direction - 1] =
-              std::move(matrices[refinement_direction - 1]);
-        }
-      else
-        DEAL_II_ASSERT_UNREACHABLE();
     }
 
   return this->prolongation[refinement_case - 1][child];
