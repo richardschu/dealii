@@ -72,6 +72,27 @@ namespace internal
         const unsigned int dim = 2;
         // const unsigned int spacedim = 2;
 
+        // Triangles: the lines of neighboring cells are seen in opposite
+        // orientations. The cell that sees a line in reverse orientation
+        // changes the sign of its face dofs, such that the normal of a face
+        // dof is the one of the line as stored in the triangulation.
+        if (cell->reference_cell().is_simplex())
+          {
+            for (const unsigned int f : cell->face_indices())
+              if (cell->combined_face_orientation(f) ==
+                  numbers::reverse_line_orientation)
+                for (unsigned int j = 0; j < fe.n_dofs_per_face(f); ++j)
+                  {
+                    // face dofs come first, ordered by faces
+                    const unsigned int cell_j = f * fe.n_dofs_per_face(f) + j;
+                    if ((mapping_kind.size() > 1 ?
+                           mapping_kind[cell_j] :
+                           mapping_kind[0]) == mapping_raviart_thomas)
+                      face_sign[cell_j] = -1.0;
+                  }
+            return;
+          }
+
         const CellId this_cell_id = cell->id();
 
         for (unsigned int f = 0; f < GeometryInfo<dim>::faces_per_cell; ++f)
@@ -168,10 +189,10 @@ namespace internal
         // direction.
         const unsigned int k = fe.tensor_degree() - 1;
 
-        for (unsigned int l = 0; l < GeometryInfo<2>::lines_per_cell; ++l)
-          if (cell->line_orientation(l) !=
-                numbers::default_geometric_orientation &&
-              mapping_kind[0] == mapping_nedelec)
+        for (const unsigned int l : cell->line_indices())
+          if (mapping_kind[0] == mapping_nedelec &&
+              cell->line_orientation(l) !=
+                numbers::default_geometric_orientation)
             {
               if (k == 0)
                 {
@@ -239,10 +260,10 @@ namespace internal
         //
         // Here we adjust only the line (edge) dofs. The line dofs need only
         // sign adjustment. That is, no permutation of the line dofs is needed.
-        for (unsigned int l = 0; l < GeometryInfo<3>::lines_per_cell; ++l)
-          if (cell->line_orientation(l) !=
-                numbers::default_geometric_orientation &&
-              mapping_kind[0] == mapping_nedelec)
+        for (const unsigned int l : cell->line_indices())
+          if (mapping_kind[0] == mapping_nedelec &&
+              cell->line_orientation(l) !=
+                numbers::default_geometric_orientation)
             {
               if (k == 0)
                 {
@@ -580,8 +601,9 @@ FE_PolyTensor<dim, spacedim>::fill_fe_face_values(
                  this->reference_cell(),
                  face_no,
                  // TODO: fix the custom implementation of orientation
-                 dim == 2 ? numbers::default_geometric_orientation :
-                            cell->combined_face_orientation(face_no),
+                 (dim == 2 && this->reference_cell().is_hyper_cube()) ?
+                   numbers::default_geometric_orientation :
+                   cell->combined_face_orientation(face_no),
                  quadrature[0].size()),
                quadrature[0].size(),
                mapping,
@@ -618,8 +640,9 @@ FE_PolyTensor<dim, spacedim>::fill_fe_subface_values(
                  face_no,
                  sub_no,
                  // TODO: fix the custom implementation of orientation
-                 dim == 2 ? numbers::default_geometric_orientation :
-                            cell->combined_face_orientation(face_no),
+                 (dim == 2 && this->reference_cell().is_hyper_cube()) ?
+                   numbers::default_geometric_orientation :
+                   cell->combined_face_orientation(face_no),
                  quadrature.size(),
                  cell->subface_case(face_no)),
                quadrature.size(),
@@ -666,7 +689,7 @@ FE_PolyTensor<dim, spacedim>::get_dof_sign_changes(
       const unsigned int first_quad_index = this->get_first_quad_index();
       const unsigned int n_dofs_per_quad  = this->n_dofs_per_quad();
       const unsigned int n_quad_dofs =
-        n_dofs_per_quad * GeometryInfo<dim>::faces_per_cell;
+        n_dofs_per_quad * this->reference_cell().n_faces();
       for (unsigned int dof_index = first_quad_index;
            dof_index < first_quad_index + n_quad_dofs;
            ++dof_index)

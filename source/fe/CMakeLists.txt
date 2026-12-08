@@ -50,6 +50,7 @@ set(_unity_include_src
   fe_series_legendre.cc
   fe_system.cc
   fe_simplex_p.cc
+  fe_simplex_bdm.cc
   fe_simplex_p_bubbles.cc
   fe_trace.cc
   fe_values_extractors.cc
@@ -121,6 +122,7 @@ set(_inst
   fe_series_fourier.inst.in
   fe_series_legendre.inst.in
   fe_simplex_p.inst.in
+  fe_simplex_bdm.inst.in
   fe_simplex_p_bubbles.inst.in
   fe_system.inst.in
   fe_enriched.inst.in

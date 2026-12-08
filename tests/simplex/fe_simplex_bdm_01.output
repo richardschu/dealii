@@ -1,0 +1,13 @@
+
+DEAL::FE_SimplexBDM<2>(1) cube n_dofs=66 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(1) cube n_dofs=972 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<2>(1) ball n_dofs=128 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(1) ball n_dofs=1044 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<2>(2) cube n_dofs=153 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(2) cube n_dofs=2754 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<2>(2) ball n_dofs=312 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(2) ball n_dofs=3096 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<2>(3) cube n_dofs=276 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(3) cube n_dofs=5940 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<2>(3) ball n_dofs=576 odd_orientations=yes normal_jump_random=ok projection_error=ok
+DEAL::FE_SimplexBDM<3>(3) ball n_dofs=6840 odd_orientations=yes normal_jump_random=ok projection_error=ok
