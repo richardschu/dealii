@@ -1,0 +1,8 @@
+Fixed: FEFaceEvaluation with a mapping not derived from MappingQ, e.g.,
+MappingFE on simplex meshes, or with hp-adaptivity now provides the Jacobian
+on affine faces and the gradient of the Jacobian on curved faces. This fixes
+the contravariant Piola transformation on such faces and the Hessians on
+curved faces. Furthermore, the integration of gradients of FEFaceEvaluation
+with more than one component on simplex faces has been fixed.
+<br>
+(Richard Schussnig, 2026/12/08)

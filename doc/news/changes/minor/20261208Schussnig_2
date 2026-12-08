@@ -1,0 +1,6 @@
+Fixed: FE_RaviartThomasNodal::get_subface_interpolation_matrix() did not
+account for the ratio of the areas of a subface and its parent face. As a
+consequence, the hanging node constraints of this element did not ensure the
+continuity of the normal component. This is now fixed.
+<br>
+(Richard Schussnig, 2026/12/08)

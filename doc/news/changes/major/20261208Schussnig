@@ -1,0 +1,7 @@
+New: The class FE_SimplexBDM implements the Brezzi-Douglas-Marini element of
+degree $k\geq 1$ on triangles and tetrahedra, i.e., an H(div) conforming
+element with shape functions in $P_k^d$. It is supported by FEEvaluation and
+FEFaceEvaluation, also on curved cells described by MappingFE, by
+MGTwoLevelTransfer, and by MGTransferPrebuilt.
+<br>
+(Richard Schussnig, 2026/12/08)

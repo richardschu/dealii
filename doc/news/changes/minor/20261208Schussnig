@@ -1,0 +1,7 @@
+New: MGTwoLevelTransfer now supports H(div) and H(curl) conforming elements
+such as FE_RaviartThomasNodal, whose degrees of freedom change sign depending
+on the orientation of faces and lines, for the geometric transfer (between
+levels and between triangulations, also with hanging nodes) and for the
+polynomial transfer.
+<br>
+(Richard Schussnig, 2026/12/08)
