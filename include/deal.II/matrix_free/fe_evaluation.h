@@ -796,6 +796,16 @@ protected:
   apply_face_dof_sign_changes() const;
 
   /**
+   * For FE_SimplexBDM, convert the values integrated in the nodal basis of
+   * P_k^d into the values of the degrees of freedom of the element, and
+   * write (or add) them into @p values_dofs.
+   */
+  void
+  apply_vector_basis_change_transpose(const VectorizedArrayType *values_nodal,
+                                      VectorizedArrayType       *values_dofs,
+                                      const bool sum_into_values) const;
+
+  /**
    * For FE_RaviartThomasNodal on cells with a general (non-affine) mapping,
    * get_gradient() needs the values on the unit cell in addition to the
    * gradients. Since submit_value() overwrites the values in
@@ -3905,12 +3915,54 @@ template <int dim,
           typename VectorizedArrayType>
 inline void
 FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
+  apply_vector_basis_change_transpose(const VectorizedArrayType *values_nodal,
+                                      VectorizedArrayType       *values_dofs,
+                                      const bool sum_into_values) const
+{
+  const unsigned int n_dofs =
+    this->data->dofs_per_component_on_cell * n_components;
+  if (sum_into_values)
+    internal::apply_matrix_vector_product<internal::evaluate_general,
+                                          internal::EvaluatorQuantity::value,
+                                          /*transpose_matrix*/ false,
+                                          /*add*/ true,
+                                          /*consider_strides*/ false>(
+      this->data->vector_basis_change.data(),
+      values_nodal,
+      values_dofs,
+      n_dofs,
+      n_dofs,
+      1,
+      1);
+  else
+    internal::apply_matrix_vector_product<internal::evaluate_general,
+                                          internal::EvaluatorQuantity::value,
+                                          /*transpose_matrix*/ false,
+                                          /*add*/ false,
+                                          /*consider_strides*/ false>(
+      this->data->vector_basis_change.data(),
+      values_nodal,
+      values_dofs,
+      n_dofs,
+      n_dofs,
+      1,
+      1);
+}
+
+
+
+template <int dim,
+          int n_components_,
+          typename Number,
+          bool is_face,
+          typename VectorizedArrayType>
+inline void
+FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
   apply_face_dof_sign_changes() const
 {
   if (this->dof_info == nullptr ||
       this->dof_info->face_dof_sign_change_masks.empty() ||
-      this->data->element_type !=
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+      this->data->uses_contravariant_piola_transform() == false)
     return;
 
   // signs of the degrees of freedom on each face in all lanes
@@ -3933,6 +3985,20 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
 
   if (faces_with_sign_change == 0)
     return;
+
+  // FE_SimplexBDM: the degrees of freedom on face f are the n_dofs_per_face
+  // entries starting at f * n_dofs_per_face
+  if (this->data->vector_basis_change.size() > 0)
+    {
+      const unsigned int degree = this->data->data[0].fe_degree;
+      const unsigned int n_dofs_per_face =
+        (dim == 2) ? degree + 1 : (degree + 1) * (degree + 2) / 2;
+      for (unsigned int f = 0; f < dim + 1; ++f)
+        if (faces_with_sign_change & (1u << f))
+          for (unsigned int i = 0; i < n_dofs_per_face; ++i)
+            this->values_dofs[f * n_dofs_per_face + i] *= face_signs[f];
+      return;
+    }
 
   // In values_dofs, the components are stored one after the other, each in
   // lexicographic order with n_normal degrees of freedom in the direction of
@@ -3978,8 +4044,7 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
   store_values_for_gradients(
     const EvaluationFlags::EvaluationFlags evaluation_flag)
 {
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       evaluation_flag & EvaluationFlags::gradients &&
       this->cell_type > internal::MatrixFreeFunctions::affine)
     std::copy_n(this->values_quad,
@@ -4224,8 +4289,7 @@ inline DEAL_II_ALWAYS_INLINE
   else
     {
       if (n_components == dim &&
-          this->data->element_type ==
-            internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+          this->data->uses_contravariant_piola_transform())
         {
           // Piola transform is required
           if constexpr (running_in_debug_mode())
@@ -4271,7 +4335,9 @@ inline DEAL_II_ALWAYS_INLINE
               // Derivatives are reordered for faces. Need to take this into
               // account
               const VectorizedArrayType inv_det =
-                (is_face && dim == 2 && this->get_face_no() < 2) ?
+                (is_face && dim == 2 && this->get_face_no() < 2 &&
+                 this->data->element_type !=
+                   internal::MatrixFreeFunctions::tensor_none) ?
                   -determinant(inv_t_jac) :
                   determinant(inv_t_jac);
               // J * u * det(J^-1)
@@ -4378,8 +4444,7 @@ inline DEAL_II_ALWAYS_INLINE
 
   if constexpr (n_components == dim && dim > 1)
     {
-      if (this->data->element_type ==
-          internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+      if (this->data->uses_contravariant_piola_transform())
         {
           // Piola transform is required
           if constexpr (running_in_debug_mode())
@@ -4430,7 +4495,9 @@ inline DEAL_II_ALWAYS_INLINE
               // Derivatives are reordered for faces. Need to take this into
               // account
               const VectorizedArrayType inv_det =
-                (is_face && dim == 2 && this->get_face_no() < 2) ?
+                (is_face && dim == 2 && this->get_face_no() < 2 &&
+                 this->data->element_type !=
+                   internal::MatrixFreeFunctions::tensor_none) ?
                   -determinant(inv_t_jac) :
                   determinant(inv_t_jac);
 
@@ -4473,7 +4540,9 @@ inline DEAL_II_ALWAYS_INLINE
               // Derivatives are reordered for faces. Need to take this into
               // account
               const VectorizedArrayType inv_det =
-                (is_face && dim == 2 && this->get_face_no() < 2) ?
+                (is_face && dim == 2 && this->get_face_no() < 2 &&
+                 this->data->element_type !=
+                   internal::MatrixFreeFunctions::tensor_none) ?
                   -determinant(inv_t_jac) :
                   determinant(inv_t_jac);
               const Tensor<2, dim, VectorizedArrayType> t_jac =
@@ -5142,8 +5211,7 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
   else
     {
       if (n_components == dim &&
-          this->data->element_type ==
-            internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+          this->data->uses_contravariant_piola_transform())
         {
           // Piola transform is required
           AssertIndexRange(q_point, this->n_quadrature_points);
@@ -5185,7 +5253,9 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
                   (((this->cell_type > internal::MatrixFreeFunctions::affine) ?
                       this->J_value[q_point] :
                       this->J_value[0] * this->quadrature_weights[q_point]) *
-                   ((dim == 2 && this->get_face_no() < 2) ?
+                   ((dim == 2 && this->get_face_no() < 2 &&
+                     this->data->element_type !=
+                       internal::MatrixFreeFunctions::tensor_none) ?
                       -determinant(inv_t_jac) :
                       determinant(inv_t_jac)));
               const Tensor<2, dim, VectorizedArrayType> jac =
@@ -5316,8 +5386,7 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
 
   if constexpr (dim > 1 && n_components == dim)
     {
-      if (this->data->element_type ==
-          internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+      if (this->data->uses_contravariant_piola_transform())
         {
           // Piola transform is required
 
@@ -5373,7 +5442,9 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
                 (!is_face) ?
                   this->quadrature_weights[q_point] :
                   this->J_value[0] * this->quadrature_weights[q_point] *
-                    ((dim == 2 && this->get_face_no() < 2) ?
+                    ((dim == 2 && this->get_face_no() < 2 &&
+                      this->data->element_type !=
+                        internal::MatrixFreeFunctions::tensor_none) ?
                        -determinant(inv_t_jac) :
                        determinant(inv_t_jac));
 
@@ -5410,7 +5481,9 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
               const VectorizedArrayType fac =
                 (!is_face) ? this->quadrature_weights[q_point] :
                              this->J_value[q_point] *
-                               ((dim == 2 && this->get_face_no() < 2) ?
+                               ((dim == 2 && this->get_face_no() < 2 &&
+                                 this->data->element_type !=
+                                   internal::MatrixFreeFunctions::tensor_none) ?
                                   -determinant(inv_t_jac) :
                                   determinant(inv_t_jac));
               const Tensor<2, dim, VectorizedArrayType> t_jac =
@@ -5949,9 +6022,7 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
   VectorizedArrayType divergence;
   const std::size_t   nqp = this->n_quadrature_points;
 
-  if (dim > 1 &&
-      this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+  if (dim > 1 && this->data->uses_contravariant_piola_transform())
     {
       VectorizedArrayType inv_det =
         (!is_face &&
@@ -5966,7 +6037,9 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
 
       // on faces in 2d, the determinant has the wrong sign due to ordering of
       // derivatives
-      if (is_face && dim == 2 && this->get_face_no() < 2)
+      if (is_face && dim == 2 && this->get_face_no() < 2 &&
+          this->data->element_type !=
+            internal::MatrixFreeFunctions::tensor_none)
         inv_det = -inv_det;
 
       // div * det(J^-1)
@@ -6135,7 +6208,9 @@ inline DEAL_II_ALWAYS_INLINE
 
           // on faces in 2d, the determinant has the wrong sign due to ordering
           // of derivatives
-          if (is_face && dim == 2 && this->get_face_no() < 2)
+          if (is_face && dim == 2 && this->get_face_no() < 2 &&
+              this->data->element_type !=
+                internal::MatrixFreeFunctions::tensor_none)
             inv_det = -inv_det;
 
           // J * curl * det(J^-1)
@@ -6211,8 +6286,7 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
   const std::size_t    nqp_d     = this->n_quadrature_points * dim;
   VectorizedArrayType *gradients = this->gradients_quad + q_point * dim;
 
-  if (this->data->element_type ==
-      internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+  if (this->data->uses_contravariant_piola_transform())
     {
       // General cell
 
@@ -6230,7 +6304,11 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
                                  internal::MatrixFreeFunctions::affine ?
                                q_point :
                                0]) *
-            Number((dim == 2 && this->get_face_no() < 2) ? -1 : 1);
+            Number((dim == 2 && this->get_face_no() < 2 &&
+                    this->data->element_type !=
+                      internal::MatrixFreeFunctions::tensor_none) ?
+                     -1 :
+                     1);
 
       for (unsigned int d = 0; d < dim; ++d)
         {
@@ -6291,10 +6369,8 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
                 "Do not try to modify the default template parameters used for"
                 " selectively enabling this function via std::enable_if!");
 
-  AssertThrow(
-    this->data->element_type !=
-      internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas,
-    ExcNotImplemented());
+  AssertThrow(this->data->uses_contravariant_piola_transform() == false,
+              ExcNotImplemented());
 
   // could have used base class operator, but that involves some overhead
   // which is inefficient. it is nice to have the symmetric tensor because
@@ -6445,7 +6521,9 @@ FEEvaluationBase<dim, n_components_, Number, is_face, VectorizedArrayType>::
               (((this->cell_type > internal::MatrixFreeFunctions::affine) ?
                   this->J_value[q_point] :
                   this->J_value[0] * this->quadrature_weights[q_point]) *
-               ((dim == 2 && this->get_face_no() < 2) ?
+               ((dim == 2 && this->get_face_no() < 2 &&
+                 this->data->element_type !=
+                   internal::MatrixFreeFunctions::tensor_none) ?
                   -determinant(inv_t_jac) :
                   determinant(inv_t_jac)));
           const Tensor<2, dim, VectorizedArrayType> jac =
@@ -7372,11 +7450,29 @@ FEEvaluation<dim,
   if (hessians_on_general_cells)
     evaluation_flag_actual |= EvaluationFlags::gradients;
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       evaluation_flag & EvaluationFlags::gradients &&
       (this->cell_type > internal::MatrixFreeFunctions::affine))
     evaluation_flag_actual |= EvaluationFlags::values;
+
+  // FE_SimplexBDM: evaluate in the nodal basis of P_k^d
+  if (this->data->vector_basis_change.size() > 0)
+    {
+      VectorizedArrayType *values_nodal = this->scratch_data.data();
+      internal::apply_matrix_vector_product<internal::evaluate_general,
+                                            internal::EvaluatorQuantity::value,
+                                            /*transpose_matrix*/ true,
+                                            /*add*/ false,
+                                            /*consider_strides*/ false>(
+        this->data->vector_basis_change.data(),
+        values_array,
+        values_nodal,
+        this->dofs_per_cell,
+        this->dofs_per_cell,
+        1,
+        1);
+      values_array = values_nodal;
+    }
 
   if constexpr (fe_degree > -1)
     {
@@ -7595,9 +7691,7 @@ FEEvaluation<dim,
         }
     }
 
-  if (n_components == dim &&
-      this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (n_components == dim && this->data->uses_contravariant_piola_transform() &&
       integration_flag & EvaluationFlags::gradients &&
       this->cell_type > internal::MatrixFreeFunctions::affine &&
       this->divergence_is_requested == false)
@@ -7616,24 +7710,35 @@ FEEvaluation<dim,
         }
     }
 
+  // FE_SimplexBDM: integrate in the nodal basis of P_k^d
+  const bool has_basis_change = this->data->vector_basis_change.size() > 0;
+  VectorizedArrayType *values_kernel =
+    has_basis_change ? this->scratch_data.data() : values_array;
+
   if constexpr (fe_degree > -1)
     {
       internal::FEEvaluationImplSelector<dim, VectorizedArrayType, true>::
         template run<fe_degree, n_q_points_1d>(n_components,
                                                integration_flag_actual,
-                                               values_array,
+                                               values_kernel,
                                                *this,
-                                               sum_into_values_array);
+                                               sum_into_values_array &&
+                                                 !has_basis_change);
     }
   else
     {
       internal::FEEvaluationFactory<dim, VectorizedArrayType>::integrate(
         n_components,
         integration_flag_actual,
-        values_array,
+        values_kernel,
         *this,
-        sum_into_values_array);
+        sum_into_values_array && !has_basis_change);
     }
+
+  if (has_basis_change)
+    this->apply_vector_basis_change_transpose(values_kernel,
+                                              values_array,
+                                              sum_into_values_array);
 
   if constexpr (running_in_debug_mode())
     {
@@ -8100,11 +8205,29 @@ FEFaceEvaluation<dim,
   if (hessians_on_general_cells)
     evaluation_flag_actual |= EvaluationFlags::gradients;
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       evaluation_flag & EvaluationFlags::gradients &&
       (this->cell_type > internal::MatrixFreeFunctions::affine))
     evaluation_flag_actual |= EvaluationFlags::values;
+
+  // FE_SimplexBDM: evaluate in the nodal basis of P_k^d
+  if (this->data->vector_basis_change.size() > 0)
+    {
+      VectorizedArrayType *values_nodal = this->scratch_data.data();
+      internal::apply_matrix_vector_product<internal::evaluate_general,
+                                            internal::EvaluatorQuantity::value,
+                                            /*transpose_matrix*/ true,
+                                            /*add*/ false,
+                                            /*consider_strides*/ false>(
+        this->data->vector_basis_change.data(),
+        values_array,
+        values_nodal,
+        this->dofs_per_cell,
+        this->dofs_per_cell,
+        1,
+        1);
+      values_array = values_nodal;
+    }
 
   if constexpr (fe_degree > -1)
     internal::FEFaceEvaluationImplEvaluateSelector<dim, VectorizedArrayType>::
@@ -8185,8 +8308,7 @@ FEFaceEvaluation<dim,
   if (hessians_on_general_cells)
     evaluation_flag_actual |= EvaluationFlags::gradients;
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       evaluation_flag & EvaluationFlags::gradients &&
       (this->cell_type > internal::MatrixFreeFunctions::affine))
     evaluation_flag_actual |= EvaluationFlags::values;
@@ -8238,8 +8360,7 @@ FEFaceEvaluation<dim,
   if (hessians_on_general_cells)
     evaluation_flag_actual |= EvaluationFlags::gradients;
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       evaluation_flag & EvaluationFlags::gradients &&
       (this->cell_type > internal::MatrixFreeFunctions::affine))
     evaluation_flag_actual |= EvaluationFlags::values;
@@ -8336,8 +8457,7 @@ FEFaceEvaluation<dim,
         }
     }
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       integration_flag & EvaluationFlags::gradients &&
       this->cell_type > internal::MatrixFreeFunctions::affine &&
       this->divergence_is_requested == false)
@@ -8356,20 +8476,31 @@ FEFaceEvaluation<dim,
         }
     }
 
+  // FE_SimplexBDM: integrate in the nodal basis of P_k^d
+  const bool has_basis_change = this->data->vector_basis_change.size() > 0;
+  VectorizedArrayType *values_kernel =
+    has_basis_change ? this->scratch_data.data() : values_array;
+
   if constexpr (fe_degree > -1)
     internal::FEFaceEvaluationImplIntegrateSelector<dim, VectorizedArrayType>::
       template run<fe_degree, n_q_points_1d>(n_components,
                                              integration_flag_actual,
-                                             values_array,
+                                             values_kernel,
                                              *this,
-                                             sum_into_values);
+                                             sum_into_values &&
+                                               !has_basis_change);
   else
     internal::FEFaceEvaluationFactory<dim, VectorizedArrayType>::integrate(
       n_components,
       integration_flag_actual,
-      values_array,
+      values_kernel,
       *this,
-      sum_into_values);
+      sum_into_values && !has_basis_change);
+
+  if (has_basis_change)
+    this->apply_vector_basis_change_transpose(values_kernel,
+                                              values_array,
+                                              sum_into_values);
 }
 
 
@@ -8413,8 +8544,7 @@ FEFaceEvaluation<dim,
         }
     }
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       integration_flag & EvaluationFlags::gradients &&
       this->cell_type > internal::MatrixFreeFunctions::affine &&
       this->divergence_is_requested == false)
@@ -8502,8 +8632,7 @@ FEFaceEvaluation<dim,
       (this->cell_type > internal::MatrixFreeFunctions::affine))
     integration_flag_actual |= EvaluationFlags::gradients;
 
-  if (this->data->element_type ==
-        internal::MatrixFreeFunctions::ElementType::tensor_raviart_thomas &&
+  if (this->data->uses_contravariant_piola_transform() &&
       integration_flag & EvaluationFlags::gradients &&
       this->cell_type > internal::MatrixFreeFunctions::affine &&
       this->divergence_is_requested == false)

@@ -482,6 +482,29 @@ namespace internal
       std::vector<unsigned int> lexicographic_numbering;
 
       /**
+       * For the vector-valued elements whose shape functions span the full
+       * polynomial space $P_k^d$ on a simplex (FE_SimplexBDM), the cell
+       * values are evaluated in the nodal basis of FE_SimplexDGP of degree
+       * $k$ in each component. This matrix converts the n degrees of freedom
+       * of the element into the n nodal values, which are ordered component
+       * by component: the entry for degree of freedom i and nodal value j is
+       * stored at index i * n + j. Empty for all other elements.
+       */
+      AlignedVector<Number> vector_basis_change;
+
+      /**
+       * Return whether the values of the element are mapped with the
+       * contravariant Piola transform, i.e., for FE_RaviartThomasNodal and
+       * FE_SimplexBDM.
+       */
+      bool
+      uses_contravariant_piola_transform() const
+      {
+        return element_type == tensor_raviart_thomas ||
+               vector_basis_change.size() > 0;
+      }
+
+      /**
        * Stores data of univariate shape functions defining the
        * underlying tensor product finite element.
        */

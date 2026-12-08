@@ -16,6 +16,7 @@
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/tensor_polynomials_base.h>
 
+#include <deal.II/fe/fe_nothing.h>
 #include <deal.II/fe/fe_simplex_bdm.h>
 #include <deal.II/fe/fe_tools.h>
 
@@ -541,6 +542,40 @@ FE_SimplexBDM<dim, spacedim>::face_to_cell_index(
                                      face_dof_index,
                                      face,
                                      combined_orientation);
+}
+
+
+
+template <int dim, int spacedim>
+FiniteElementDomination::Domination
+FE_SimplexBDM<dim, spacedim>::compare_for_domination(
+  const FiniteElement<dim, spacedim> &fe_other,
+  const unsigned int                  codim) const
+{
+  Assert(codim <= dim, ExcImpossibleInDim(dim));
+  (void)codim;
+
+  if (const auto *fe_bdm_other =
+        dynamic_cast<const FE_SimplexBDM<dim, spacedim> *>(&fe_other))
+    {
+      if (this->degree < fe_bdm_other->degree)
+        return FiniteElementDomination::this_element_dominates;
+      else if (this->degree == fe_bdm_other->degree)
+        return FiniteElementDomination::either_element_can_dominate;
+      else
+        return FiniteElementDomination::other_element_dominates;
+    }
+  else if (const auto *fe_nothing =
+             dynamic_cast<const FE_Nothing<dim, spacedim> *>(&fe_other))
+    {
+      if (fe_nothing->is_dominating())
+        return FiniteElementDomination::other_element_dominates;
+      else
+        return FiniteElementDomination::no_requirements;
+    }
+
+  DEAL_II_NOT_IMPLEMENTED();
+  return FiniteElementDomination::neither_element_dominates;
 }
 
 

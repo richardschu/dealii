@@ -837,9 +837,8 @@ MatrixFree<dim, Number, VectorizedArrayType>::internal_reinit(
                ++fe_no)
             for (unsigned int nq = 0; nq < quad.size(); ++nq)
               for (unsigned int q_no = 0; q_no < quad[nq].size(); ++q_no)
-                if (shape_info(c, nq, fe_no, q_no).element_type ==
-                    internal::MatrixFreeFunctions::ElementType::
-                      tensor_raviart_thomas)
+                if (shape_info(c, nq, fe_no, q_no)
+                      .uses_contravariant_piola_transform())
                   piola_transform = true;
 
       mapping_info.initialize(
@@ -1371,7 +1370,7 @@ namespace internal
             dof_info[no].constrained_dofs.push_back(
               dof_info[no].vector_partitioner->global_to_local(line.index));
 
-        // store the Raviart-Thomas base element of each finite element and, if
+        // store the H(div) base element of each finite element and, if
         // there is one, initialize the face sign change masks of all cells
         dof_info[no].face_dof_sign_change_masks.clear();
         raviart_thomas_elements[no].assign(fes.size(), nullptr);
@@ -1379,8 +1378,7 @@ namespace internal
           for (unsigned int c = 0; c < dof_info[no].n_base_elements; ++c)
             if (shape_infos(dof_info[no].global_base_element_offset + c,
                             fe_index)
-                  .element_type ==
-                MatrixFreeFunctions::ElementType::tensor_raviart_thomas)
+                  .uses_contravariant_piola_transform())
               {
                 raviart_thomas_elements[no][fe_index] =
                   &fes[fe_index].base_element(c);

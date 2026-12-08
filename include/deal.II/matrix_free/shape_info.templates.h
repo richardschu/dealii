@@ -35,8 +35,10 @@
 #include <deal.II/fe/fe_q_dg0.h>
 #include <deal.II/fe/fe_q_iso_q1.h>
 #include <deal.II/fe/fe_raviart_thomas.h>
+#include <deal.II/fe/fe_simplex_bdm.h>
 #include <deal.II/fe/fe_simplex_p.h>
 #include <deal.II/fe/fe_simplex_p_bubbles.h>
+#include <deal.II/fe/fe_system.h>
 #include <deal.II/fe/fe_tools.h>
 #include <deal.II/fe/fe_wedge_p.h>
 
@@ -238,12 +240,46 @@ namespace internal
                               const FiniteElement<dim, spacedim> &fe_in,
                               const unsigned int base_element_number)
     {
+      vector_basis_change.clear();
+
+      if (const auto *fe_bdm = dynamic_cast<const FE_SimplexBDM<dim> *>(
+            &fe_in.base_element(base_element_number)))
+        {
+          // the shape functions span P_k^d, so we evaluate them in the nodal
+          // basis of FE_SimplexDGP(k) in each component
+          const FE_SimplexDGP<dim> fe_scalar(fe_bdm->degree);
+          reinit(quad_in, FESystem<dim>(fe_scalar, dim), 0);
+
+          const unsigned int n_dofs        = fe_bdm->n_dofs_per_cell();
+          const unsigned int n_scalar_dofs = fe_scalar.n_dofs_per_cell();
+          AssertDimension(n_dofs, dim * n_scalar_dofs);
+          const std::vector<Point<dim>> &support_points =
+            fe_scalar.get_unit_support_points();
+
+          vector_basis_change.resize_fast(n_dofs * n_dofs);
+          for (unsigned int i = 0; i < n_dofs; ++i)
+            for (unsigned int c = 0; c < dim; ++c)
+              for (unsigned int j = 0; j < n_scalar_dofs; ++j)
+                vector_basis_change[i * n_dofs + c * n_scalar_dofs + j] =
+                  fe_bdm->shape_value_component(i, support_points[j], c);
+
+          lexicographic_numbering.resize(n_dofs);
+          for (unsigned int i = 0; i < n_dofs; ++i)
+            lexicographic_numbering[i] = i;
+
+          // the degrees of freedom are not nodal values
+          for (auto &univariate_data : data)
+            univariate_data.nodal_at_cell_boundaries = false;
+          dofs_per_component_on_face = 0;
+
+          return;
+        }
       // ShapeInfo for RT elements. Here, data is of size 2 instead of 1.
       // data[0] is univariate_shape_data in normal direction and
       // data[1] is univariate_shape_data in tangential direction
       //
-      if (dynamic_cast<const FE_RaviartThomasNodal<dim> *>(
-            &fe_in.base_element(base_element_number)))
+      else if (dynamic_cast<const FE_RaviartThomasNodal<dim> *>(
+                 &fe_in.base_element(base_element_number)))
         {
           element_type = tensor_raviart_thomas;
 
@@ -1246,7 +1282,8 @@ namespace internal
     bool
     ShapeInfo<Number>::is_supported(const FiniteElement<dim, spacedim> &fe)
     {
-      if (dynamic_cast<const FE_RaviartThomasNodal<dim> *>(&fe))
+      if (dynamic_cast<const FE_RaviartThomasNodal<dim> *>(&fe) ||
+          dynamic_cast<const FE_SimplexBDM<dim> *>(&fe))
         return true;
 
       for (unsigned int base = 0; base < fe.n_base_elements(); ++base)
@@ -1335,6 +1372,7 @@ namespace internal
       std::size_t memory = sizeof(*this);
       for (const auto &univariate_shape_data : data)
         memory += univariate_shape_data.memory_consumption();
+      memory += MemoryConsumption::memory_consumption(vector_basis_change);
       return memory;
     }
 

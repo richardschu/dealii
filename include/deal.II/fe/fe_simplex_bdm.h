@@ -85,6 +85,10 @@ public:
     const RefinementCase<dim> &refinement_case =
       RefinementCase<dim>::isotropic_refinement) const override;
 
+  virtual FiniteElementDomination::Domination
+  compare_for_domination(const FiniteElement<dim, spacedim> &fe_other,
+                         const unsigned int codim = 0) const override;
+
   virtual unsigned int
   face_to_cell_index(const unsigned int                 face_dof_index,
                      const unsigned int                 face,

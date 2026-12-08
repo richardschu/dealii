@@ -3320,7 +3320,11 @@ namespace FETools
     const auto reference_cell = fe.reference_cell();
 
     Assert(fe.n_blocks() == 1, ExcNotImplemented());
-    Assert(fe.n_components() == 1, ExcNotImplemented());
+    // vector-valued elements are supported if they consist of a single
+    // element, such as H(div) elements, but not as systems of elements
+    Assert(fe.n_components() == 1 ||
+             (fe.n_base_elements() == 1 && fe.element_multiplicity(0) == 1),
+           ExcNotImplemented());
 
     AssertIndexRange(face_dof_index, fe.n_dofs_per_face(face_no));
     AssertIndexRange(face_no, reference_cell.n_faces());

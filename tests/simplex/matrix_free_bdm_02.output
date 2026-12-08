@@ -1,0 +1,13 @@
+
+DEAL::FE_SimplexBDM<2>(1) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<3>(1) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<2>(1) mapping degree 2 relative error: ok
+DEAL::FE_SimplexBDM<3>(1) mapping degree 2 relative error: ok
+DEAL::FE_SimplexBDM<2>(2) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<3>(2) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<2>(2) mapping degree 2 relative error: ok
+DEAL::FE_SimplexBDM<3>(2) mapping degree 2 relative error: ok
+DEAL::FE_SimplexBDM<2>(3) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<3>(3) mapping degree 1 relative error: ok
+DEAL::FE_SimplexBDM<2>(3) mapping degree 2 relative error: ok
+DEAL::FE_SimplexBDM<3>(3) mapping degree 2 relative error: ok
