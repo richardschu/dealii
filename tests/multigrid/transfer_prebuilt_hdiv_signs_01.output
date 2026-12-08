@@ -1,0 +1,7 @@
+
+DEAL::FE_SimplexBDM<2>(1) relative error ok
+DEAL::FE_SimplexBDM<3>(1) relative error ok
+DEAL::FE_SimplexBDM<2>(2) relative error ok
+DEAL::FE_SimplexBDM<3>(2) relative error ok
+DEAL::FE_SimplexBDM<2>(3) relative error ok
+DEAL::FE_SimplexBDM<3>(3) relative error ok

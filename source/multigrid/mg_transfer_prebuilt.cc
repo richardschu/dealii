@@ -18,6 +18,7 @@
 #include <deal.II/dofs/dof_tools.h>
 
 #include <deal.II/fe/fe.h>
+#include <deal.II/fe/fe_tools.h>
 
 #include <deal.II/grid/tria.h>
 #include <deal.II/grid/tria_iterator.h>
@@ -288,6 +289,11 @@ MGTransferPrebuilt<VectorType>::build(
       // implemented if the objects have the same scalar type.
       FullMatrix<typename VectorType::value_type> prolongation;
 
+      // The prolongation matrices of the finite element do not contain the
+      // sign changes of the shape functions of H(div) and H(curl) elements
+      // on the parent and the child, see FETools::get_dof_sign_changes().
+      std::vector<double> signs_parent, signs_child;
+
       // now actually build the matrices
       for (const auto &cell : dof_handler.cell_iterators_on_level(level))
         if (cell->has_children() && cell->is_locally_owned_on_level())
@@ -318,6 +324,19 @@ MGTransferPrebuilt<VectorType>::build(
                 replace(this->mg_constrained_dofs,
                         level + 1,
                         dof_indices_child);
+
+                FETools::get_dof_sign_changes(
+                  dof_handler.get_fe(),
+                  typename Triangulation<dim, spacedim>::cell_iterator(cell),
+                  signs_parent);
+                FETools::get_dof_sign_changes(
+                  dof_handler.get_fe(),
+                  typename Triangulation<dim, spacedim>::cell_iterator(
+                    cell->child(child)),
+                  signs_child);
+                for (unsigned int i = 0; i < dofs_per_cell; ++i)
+                  for (unsigned int j = 0; j < dofs_per_cell; ++j)
+                    prolongation(i, j) *= signs_child[i] * signs_parent[j];
 
                 // now set the entries in the matrix
                 for (unsigned int i = 0; i < dofs_per_cell; ++i)
