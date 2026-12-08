@@ -1,0 +1,6 @@
+
+DEAL::FE_RaviartThomasNodal<2>(0) normal jump at hanging faces: ok
+DEAL::FE_RaviartThomasNodal<2>(1) normal jump at hanging faces: ok
+DEAL::FE_RaviartThomasNodal<2>(2) normal jump at hanging faces: ok
+DEAL::FE_RaviartThomasNodal<3>(0) normal jump at hanging faces: ok
+DEAL::FE_RaviartThomasNodal<3>(1) normal jump at hanging faces: ok

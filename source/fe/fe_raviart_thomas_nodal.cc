@@ -684,8 +684,11 @@ FE_RaviartThomasNodal<dim, spacedim>::get_subface_interpolation_matrix(
   // polynomial degree. This value is used to cut off values close to zero.
   double eps = 2e-13 * this->degree * (dim - 1);
 
-  // compute the interpolation matrix by simply taking the value at the
-  // support points.
+  // compute the interpolation matrix by taking the value at the support
+  // points. The degrees of freedom are normal components on the reference
+  // cell, which carry the ratio of the face measures in the Piola transform,
+  // so the values on a subface get the factor 1/(number of subfaces).
+  const double subface_factor = 1. / GeometryInfo<dim>::max_children_per_face;
   const Quadrature<dim> subface_projection =
     QProjector<dim>::project_to_subface(
       this->reference_cell(),
@@ -712,14 +715,14 @@ FE_RaviartThomasNodal<dim, spacedim>::get_subface_interpolation_matrix(
           if (std::fabs(matrix_entry) < eps)
             matrix_entry = 0.0;
 
-          interpolation_matrix(i, j) = matrix_entry;
+          interpolation_matrix(i, j) = subface_factor * matrix_entry;
         }
     }
 
   if constexpr (running_in_debug_mode())
     {
-      // make sure that the row sum of each of the matrices is 1 at this
-      // point. this must be so since the shape functions sum up to 1
+      // make sure that the row sum of each of the matrices is subface_factor
+      // at this point. this must be so since the shape functions sum up to 1
       for (unsigned int j = 0; j < source_fe.n_dofs_per_face(face_no); ++j)
         {
           double sum = 0.;
@@ -727,7 +730,8 @@ FE_RaviartThomasNodal<dim, spacedim>::get_subface_interpolation_matrix(
           for (unsigned int i = 0; i < this->n_dofs_per_face(face_no); ++i)
             sum += interpolation_matrix(j, i);
 
-          Assert(std::fabs(sum - 1) < 2e-13 * this->degree * (dim - 1),
+          Assert(std::fabs(sum - subface_factor) <
+                   2e-13 * this->degree * (dim - 1),
                  ExcInternalError());
         }
     }
