@@ -1,0 +1,13 @@
+
+DEAL::hyper_ball FE_RaviartThomasNodal<2>(0): ok
+DEAL::hyper_ball FE_RaviartThomasNodal<2>(1): ok
+DEAL::hyper_ball FE_RaviartThomasNodal<2>(2): ok
+DEAL::non_standard_orientation_mesh FE_RaviartThomasNodal<3>(0): ok
+DEAL::non_standard_orientation_mesh FE_RaviartThomasNodal<3>(1): ok
+DEAL::non_standard_orientation_mesh FE_RaviartThomasNodal<3>(0): ok
+DEAL::non_standard_orientation_mesh FE_RaviartThomasNodal<3>(1): ok
+DEAL::simplex ball FE_SimplexBDM<2>(1): ok
+DEAL::simplex ball FE_SimplexBDM<2>(2): ok
+DEAL::simplex ball FE_SimplexBDM<2>(3): ok
+DEAL::simplex ball FE_SimplexBDM<3>(1): ok
+DEAL::simplex ball FE_SimplexBDM<3>(2): ok

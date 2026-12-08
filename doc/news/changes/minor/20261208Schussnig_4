@@ -1,0 +1,7 @@
+Fixed: MatrixFreeTools::compute_matrix() now takes into account that the
+values of the degrees of freedom of H(div) and H(curl) conforming elements,
+e.g., FE_RaviartThomasNodal and FE_SimplexBDM, change sign depending on the
+orientation of faces and lines. Before, the assembled matrix was wrong on
+meshes with such sign changes.
+<br>
+(Richard Schussnig, 2026/12/08)

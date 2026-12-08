@@ -15,6 +15,9 @@
 
 #include <deal.II/base/config.h>
 
+#include <deal.II/fe/fe_poly_tensor.h>
+#include <deal.II/fe/fe_tools.h>
+
 #include <deal.II/grid/tria.h>
 
 #include <deal.II/matrix_free/fe_evaluation.h>
@@ -2713,6 +2716,15 @@ namespace MatrixFreeTools
                            VectorizedArrayType::size()>>
             matrices(n_blocks, n_blocks);
 
+          // H(div) and H(curl) conforming elements: the local matrices are
+          // computed with the shape functions of the reference cell, whose
+          // signs differ from the ones of the global shape functions for
+          // some faces and lines
+          Table<1, bool>                dof_signs_needed(n_blocks);
+          Table<2, std::vector<double>> dof_signs_mf(
+            n_blocks, VectorizedArrayType::size());
+          std::vector<double> dof_signs;
+
           for (unsigned int b = 0; b < n_blocks; ++b)
             {
               const auto &fe = matrix_free.get_dof_handler(data.dof_numbers[b])
@@ -2740,6 +2752,12 @@ namespace MatrixFreeTools
 
               for (unsigned int v = 0; v < VectorizedArrayType::size(); ++v)
                 dof_indices_mf[b][v].resize(dofs_per_cell[b]);
+
+              dof_signs_needed[b] = false;
+              for (unsigned int base = 0; base < fe.n_base_elements(); ++base)
+                if (dynamic_cast<const FE_PolyTensor<dim> *>(
+                      &fe.base_element(base)) != nullptr)
+                  dof_signs_needed[b] = true;
 
               lexicographic_numbering[b].insert(
                 lexicographic_numbering[b].begin(),
@@ -2790,6 +2808,19 @@ namespace MatrixFreeTools
                     for (unsigned int j = 0; j < dofs_per_cell[b]; ++j)
                       dof_indices_mf[b][v][j] =
                         dof_indices[b][lexicographic_numbering[b][j]];
+
+                    if (dof_signs_needed[b])
+                      {
+                        FETools::get_dof_sign_changes(
+                          cell_iterator->get_fe(),
+                          typename Triangulation<dim>::cell_iterator(
+                            cell_iterator),
+                          dof_signs);
+                        dof_signs_mf[b][v].resize(dofs_per_cell[b]);
+                        for (unsigned int j = 0; j < dofs_per_cell[b]; ++j)
+                          dof_signs_mf[b][v][j] =
+                            dof_signs[lexicographic_numbering[b][j]];
+                      }
                   }
 
               for (unsigned int bj = 0; bj < n_blocks; ++bj)
@@ -2809,6 +2840,17 @@ namespace MatrixFreeTools
                             matrices[bi][bj][v](i, j) =
                               phi[bi]->begin_dof_values()[i][v];
                     }
+
+                  for (unsigned int bi = 0; bi < n_blocks; ++bi)
+                    if (dof_signs_needed[bi] || dof_signs_needed[bj])
+                      for (unsigned int v = 0; v < n_filled_lanes; ++v)
+                        for (unsigned int i = 0; i < dofs_per_cell[bi]; ++i)
+                          for (unsigned int j = 0; j < dofs_per_cell[bj]; ++j)
+                            matrices[bi][bj][v](i, j) *=
+                              (dof_signs_needed[bi] ? dof_signs_mf[bi][v][i] :
+                                                      1.) *
+                              (dof_signs_needed[bj] ? dof_signs_mf[bj][v][j] :
+                                                      1.);
 
                   for (unsigned int v = 0; v < n_filled_lanes; ++v)
                     for (unsigned int bi = 0; bi < n_blocks; ++bi)
