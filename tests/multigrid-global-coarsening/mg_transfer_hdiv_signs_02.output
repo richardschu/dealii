@@ -1,0 +1,14 @@
+
+DEAL::levels FE_SimplexBDM<2>(1) values: ok, transpose: ok, interpolation: ok
+DEAL::active, signs: yes FE_SimplexBDM<2>(1) values: ok, transpose: ok, interpolation: ok
+DEAL::levels FE_SimplexBDM<2>(2) values: ok, transpose: ok, interpolation: ok
+DEAL::active, signs: yes FE_SimplexBDM<2>(2) values: ok, transpose: ok, interpolation: ok
+DEAL::polynomial FE_SimplexBDM<2>(2) values: ok, transpose: ok, interpolation: ok
+DEAL::levels FE_SimplexBDM<2>(3) values: ok, transpose: ok, interpolation: ok
+DEAL::active, signs: yes FE_SimplexBDM<2>(3) values: ok, transpose: ok, interpolation: ok
+DEAL::polynomial FE_SimplexBDM<2>(3) values: ok, transpose: ok, interpolation: ok
+DEAL::levels FE_SimplexBDM<3>(1) values: ok, transpose: ok, interpolation: ok
+DEAL::active, signs: yes FE_SimplexBDM<3>(1) values: ok, transpose: ok, interpolation: ok
+DEAL::levels FE_SimplexBDM<3>(2) values: ok, transpose: ok, interpolation: ok
+DEAL::active, signs: yes FE_SimplexBDM<3>(2) values: ok, transpose: ok, interpolation: ok
+DEAL::polynomial FE_SimplexBDM<3>(2) values: ok, transpose: ok, interpolation: ok

@@ -85,6 +85,23 @@ public:
     const RefinementCase<dim> &refinement_case =
       RefinementCase<dim>::isotropic_refinement) const override;
 
+  /**
+   * @copydoc dealii::FiniteElement::get_restriction_matrix()
+   *
+   * The restriction is the interpolation of the function on the children
+   * into the element on the parent: point values of the normal component on
+   * the faces are taken from the first child that contains the point (not
+   * additive), the interior moments are summed over the children
+   * (additive).
+   *
+   * @note Only implemented for RefinementCase::isotropic_refinement.
+   */
+  virtual const FullMatrix<double> &
+  get_restriction_matrix(
+    const unsigned int         child,
+    const RefinementCase<dim> &refinement_case =
+      RefinementCase<dim>::isotropic_refinement) const override;
+
   virtual FiniteElementDomination::Domination
   compare_for_domination(const FiniteElement<dim, spacedim> &fe_other,
                          const unsigned int codim = 0) const override;
@@ -119,9 +136,20 @@ private:
   std::vector<std::vector<Tensor<1, dim>>> interior_test_functions;
 
   /**
+   * Indices of the Nedelec test functions of the interior moments within the
+   * list of candidates.
+   */
+  std::vector<unsigned int> interior_test_function_indices;
+
+  /**
    * Mutex for the lazy computation of the prolongation matrices.
    */
   mutable Threads::Mutex prolongation_matrix_mutex;
+
+  /**
+   * Mutex for the lazy computation of the restriction matrices.
+   */
+  mutable Threads::Mutex restriction_matrix_mutex;
 };
 
 DEAL_II_NAMESPACE_CLOSE

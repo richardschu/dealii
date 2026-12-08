@@ -27,6 +27,7 @@
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/vector.h>
 
+#include <algorithm>
 #include <memory>
 #include <sstream>
 
@@ -154,6 +155,24 @@ namespace internal
 
 
       /**
+       * The restriction of the face degrees of freedom (point values of the
+       * normal component) is not additive, the one of the interior moments
+       * is.
+       */
+      std::vector<bool>
+      get_ria_vector(const unsigned int dim, const unsigned int degree)
+      {
+        const unsigned int n_face = binomial(degree + dim - 1, dim - 1);
+        const unsigned int n_dofs = dim * binomial(degree + dim, dim);
+        std::vector<bool>  ria(n_dofs, true);
+        for (unsigned int i = 0; i < (dim + 1) * n_face; ++i)
+          ria[i] = false;
+        return ria;
+      }
+
+
+
+      /**
        * Exponents of all monomials of total degree @p degree in dim
        * variables, if @p homogeneous, otherwise of total degree at most
        * @p degree.
@@ -260,7 +279,7 @@ FE_SimplexBDM<dim, spacedim>::FE_SimplexBDM(const unsigned int degree)
                              dim,
                              degree,
                              FiniteElementData<dim>::Hdiv),
-      std::vector<bool>(1, false),
+      internal::FE_SimplexBDM::get_ria_vector(dim, degree),
       std::vector<ComponentMask>(
         internal::FE_SimplexBDM::Polynomials<dim>(degree).n(),
         ComponentMask(std::vector<bool>(dim, true))))
@@ -409,6 +428,7 @@ FE_SimplexBDM<dim, spacedim>::FE_SimplexBDM(const unsigned int degree)
                 for (unsigned int q = 0; q < n_q; ++q)
                   test[q] = candidates[q][m];
                 interior_test_functions.push_back(test);
+                interior_test_function_indices.push_back(m);
               }
           }
       }
@@ -683,6 +703,146 @@ FE_SimplexBDM<dim, spacedim>::get_prolongation_matrix(
     }
 
   return this->prolongation[refinement_case - 1][child];
+}
+
+
+
+template <int dim, int spacedim>
+const FullMatrix<double> &
+FE_SimplexBDM<dim, spacedim>::get_restriction_matrix(
+  const unsigned int         child,
+  const RefinementCase<dim> &refinement_case) const
+{
+  if (dim == 3)
+    Assert(RefinementCase<dim>(refinement_case) ==
+               RefinementCase<dim>(
+                 static_cast<char>(IsotropicRefinementChoice::cut_tet_68)) ||
+             RefinementCase<dim>(refinement_case) ==
+               RefinementCase<dim>(
+                 static_cast<char>(IsotropicRefinementChoice::cut_tet_57)) ||
+             RefinementCase<dim>(refinement_case) ==
+               RefinementCase<dim>(
+                 static_cast<char>(IsotropicRefinementChoice::cut_tet_49)),
+           ExcNotImplemented());
+  else
+    Assert(refinement_case ==
+             RefinementCase<dim>(RefinementCase<dim>::isotropic_refinement),
+           ExcNotImplemented());
+  AssertDimension(dim, spacedim);
+
+  // initialization upon first request
+  if (this->restriction[refinement_case - 1][child].n() == 0)
+    {
+      std::scoped_lock lock(restriction_matrix_mutex);
+
+      // if matrix got updated while waiting for the lock
+      if (this->restriction[refinement_case - 1][child].n() ==
+          this->n_dofs_per_cell())
+        return this->restriction[refinement_case - 1][child];
+
+      auto &this_nonconst = const_cast<FE_SimplexBDM<dim, spacedim> &>(*this);
+
+      // The degrees of freedom of the parent are applied to the function
+      // that is given on each child by the contravariant Piola transform of
+      // a child shape function, u(x) = det(A)^{-1} A u_child(A^{-1}(x - b)),
+      // i.e., the inverse of the transformation of the prolongation. A
+      // point value of the normal component on a face of the parent is taken
+      // from the first child that contains the point; the interior moments
+      // are integrated exactly on each child.
+      const ReferenceCell<dim> reference_cell = this->reference_cell();
+      const unsigned int       n              = this->n_dofs_per_cell();
+      const unsigned int       n_faces        = reference_cell.n_faces();
+      const unsigned int       n_face_dofs    = n_faces * n_face_points;
+      const QGaussSimplex<dim> quadrature(this->degree + 1);
+
+      const unsigned int first =
+        (dim == 3) ?
+          static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_68) :
+          static_cast<unsigned int>(RefinementCase<dim>::isotropic_refinement);
+      const unsigned int last =
+        (dim == 3) ?
+          static_cast<unsigned int>(IsotropicRefinementChoice::cut_tet_49) :
+          static_cast<unsigned int>(RefinementCase<dim>::isotropic_refinement);
+      for (unsigned int ref_case = first; ref_case <= last; ++ref_case)
+        {
+          Triangulation<dim> tria;
+          GridGenerator::reference_cell(tria, reference_cell);
+          tria.begin_active()->set_refine_flag(
+            RefinementCase<dim>::isotropic_refinement);
+          if (dim == 3)
+            tria.begin_active()->set_refine_choice(ref_case);
+          tria.execute_coarsening_and_refinement();
+
+          std::vector<bool>               face_dof_is_set(n_face_dofs, false);
+          std::vector<FullMatrix<double>> matrices;
+          for (const auto &child_cell : tria.begin(0)->child_iterators())
+            {
+              Tensor<2, dim> A;
+              for (unsigned int d = 0; d < dim; ++d)
+                for (unsigned int e = 0; e < dim; ++e)
+                  A[e][d] =
+                    child_cell->vertex(d + 1)[e] - child_cell->vertex(0)[e];
+              const Point<dim>     b       = child_cell->vertex(0);
+              const Tensor<2, dim> A_inv   = invert(A);
+              const double         det_A   = determinant(A);
+              const auto           u_child = [&](const unsigned int j,
+                                                 const Point<dim>  &x_child) {
+                Tensor<1, dim> u;
+                for (unsigned int c = 0; c < dim; ++c)
+                  u[c] = this->shape_value_component(j, x_child, c);
+                return Tensor<1, dim>(A * u / det_A);
+              };
+
+              FullMatrix<double> R(n, n);
+
+              // point values of the normal component on the faces
+              for (unsigned int i = 0; i < n_face_dofs; ++i)
+                {
+                  if (face_dof_is_set[i])
+                    continue;
+                  const Point<dim> x_child(
+                    A_inv * (this->generalized_support_points[i] - b));
+                  if (reference_cell.contains_point(x_child, 1e-12) == false)
+                    continue;
+                  face_dof_is_set[i] = true;
+                  for (unsigned int j = 0; j < n; ++j)
+                    R(i, j) = u_child(j, x_child) *
+                              scaled_face_normals[i / n_face_points];
+                }
+
+              // interior moments, integrated on the child with the
+              // transformation x = A x_child + b, dx = |det(A)| dx_child
+              for (unsigned int m = 0;
+                   m < interior_test_function_indices.size();
+                   ++m)
+                for (unsigned int q = 0; q < quadrature.size(); ++q)
+                  {
+                    const Point<dim> x =
+                      Point<dim>(A * quadrature.point(q)) + b;
+                    const Tensor<1, dim> test =
+                      internal::FE_SimplexBDM::nedelec_candidates<dim>(
+                        this->degree, x)[interior_test_function_indices[m]];
+                    const double JxW = quadrature.weight(q) * std::abs(det_A);
+                    for (unsigned int j = 0; j < n; ++j)
+                      R(n_face_dofs + m, j) +=
+                        (u_child(j, quadrature.point(q)) * test) * JxW;
+                  }
+
+              for (unsigned int i = 0; i < n; ++i)
+                for (unsigned int j = 0; j < n; ++j)
+                  if (std::abs(R(i, j)) < 1e-12)
+                    R(i, j) = 0.;
+              matrices.push_back(std::move(R));
+            }
+          Assert(std::all_of(face_dof_is_set.begin(),
+                             face_dof_is_set.end(),
+                             [](const bool b) { return b; }),
+                 ExcInternalError());
+          this_nonconst.restriction[ref_case - 1] = std::move(matrices);
+        }
+    }
+
+  return this->restriction[refinement_case - 1][child];
 }
 
 
