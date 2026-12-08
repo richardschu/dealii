@@ -929,9 +929,8 @@ namespace internal
             const unsigned int cell = lcell + first_cell;
             data_cells.data_index_offsets[cell] =
               cell_type[cell] <= affine ?
-                (dim == structdim ? 2 : 1) *
-                  indices_compressed[data_cells_local
-                                       .data_index_offsets[lcell]] :
+                2 * indices_compressed[data_cells_local
+                                         .data_index_offsets[lcell]] :
                 data_cells_local.data_index_offsets[lcell] + data_shift[0];
             if (data_cells_local.quadrature_point_offsets.size() > lcell)
               data_cells.quadrature_point_offsets[cell] =
@@ -1818,6 +1817,32 @@ namespace internal
 
               face_data.resize(n_q_points);
 
+              // store the gradient of the Jacobian with the derivatives
+              // reordered in the same way as the inverse Jacobian
+              const auto store_jacobian_grad =
+                [&](const DerivativeForm<2, dim, dim> &jacobian_grad,
+                    const unsigned int                 face_no,
+                    const ReferenceCell<dim>           reference_cell,
+                    const unsigned int                 index,
+                    const unsigned int                 v) {
+                  for (unsigned int e = 0; e < dim; ++e)
+                    {
+                      const unsigned int ee =
+                        reorder_face_derivative_indices<dim>(face_no,
+                                                             e,
+                                                             reference_cell);
+                      for (unsigned int f = 0; f < dim; ++f)
+                        {
+                          const unsigned int ff =
+                            reorder_face_derivative_indices<dim>(
+                              face_no, f, reference_cell);
+                          for (unsigned int d = 0; d < dim; ++d)
+                            face_data.general_jac_grad[index][d][e][f][v] =
+                              jacobian_grad[d][ee][ff];
+                        }
+                    }
+                };
+
               for (unsigned int v = 0; v < VectorizedArrayType::size(); ++v)
                 {
                   Tensor<2, dim> jacobian_0;
@@ -1884,6 +1909,13 @@ namespace internal
                                 face_data.general_jac[q][d][e][v] =
                                   inv_jac[d][ee];
                               }
+                          if (fe_face_values.get_update_flags() &
+                              update_jacobian_grads)
+                            store_jacobian_grad(fe_face_values.jacobian_grad(q),
+                                                faces[face].interior_face_no,
+                                                cell_it->reference_cell(),
+                                                q,
+                                                v);
 
                           for (unsigned int d = 0; d < dim; ++d)
                             {
@@ -1931,6 +1963,9 @@ namespace internal
                                   face_data.general_jac[q][d][e][0];
                                 face_data.normal_vectors[q][d][v] =
                                   face_data.normal_vectors[q][d][0];
+                                for (unsigned int f = 0; f < dim; ++f)
+                                  face_data.general_jac_grad[q][d][e][f][v] =
+                                    face_data.general_jac_grad[q][d][e][f][0];
                               }
                           if (fe_face_values.get_update_flags() &
                               update_quadrature_points)
@@ -2054,6 +2089,14 @@ namespace internal
                                 face_data.general_jac[n_q_points + q][d][e][v] =
                                   inv_jac[d][ee];
                               }
+                          if (actual_fe_face_values->get_update_flags() &
+                              update_jacobian_grads)
+                            store_jacobian_grad(
+                              actual_fe_face_values->jacobian_grad(q),
+                              faces[face].exterior_face_no,
+                              cell_it->reference_cell(),
+                              n_q_points + q,
+                              v);
                           for (unsigned int d = 0; d < dim; ++d)
                             for (unsigned int e = 0; e < dim; ++e)
                               if (e != d &&
@@ -2073,8 +2116,15 @@ namespace internal
                       for (unsigned int q = 0; q < n_q_points; ++q)
                         for (unsigned int d = 0; d < dim; ++d)
                           for (unsigned int e = 0; e < dim; ++e)
-                            face_data.general_jac[n_q_points + q][d][e][v] =
-                              face_data.general_jac[n_q_points + q][d][e][0];
+                            {
+                              face_data.general_jac[n_q_points + q][d][e][v] =
+                                face_data.general_jac[n_q_points + q][d][e][0];
+                              for (unsigned int f = 0; f < dim; ++f)
+                                face_data.general_jac_grad[n_q_points + q][d][e]
+                                                          [f][v] =
+                                  face_data.general_jac_grad[n_q_points + q][d]
+                                                            [e][f][0];
+                            }
                     }
                   // If boundary face, simply set the data to zero (will not
                   // be used). Note that faces over periodic boundary
@@ -2185,6 +2235,38 @@ namespace internal
                     for (unsigned int q = 0; q < n_q_points; ++q)
                       data.first[my_q].jacobians[1].push_back(
                         face_data.general_jac[n_q_points + q]);
+
+                  if (fe_face_values.get_update_flags() & update_jacobian_grads)
+                    for (unsigned int i = 0; i < (is_boundary_face ? 1 : 2);
+                         ++i)
+                      for (unsigned int q = 0; q < n_q_points; ++q)
+                        {
+                          const Tensor<2, dim, VectorizedArrayType> &inv_jac =
+                            face_data.general_jac[i * n_q_points + q];
+                          const Tensor<3, dim, VectorizedArrayType> &jac_grad =
+                            face_data.general_jac_grad[i * n_q_points + q];
+                          data.first[my_q].jacobian_gradients[i].push_back(
+                            process_jacobian_gradient(inv_jac,
+                                                      inv_jac,
+                                                      jac_grad));
+
+                          // the diagonal part of the Jacobian gradient comes
+                          // first, then the upper-diagonal part
+                          Tensor<1,
+                                 dim *(dim + 1) / 2,
+                                 Tensor<1, dim, VectorizedArrayType>>
+                            jac_grad_sym;
+                          for (unsigned int d = 0; d < dim; ++d)
+                            for (unsigned int f = 0; f < dim; ++f)
+                              jac_grad_sym[d][f] = jac_grad[f][d][d];
+                          for (unsigned int d = 0, count = dim; d < dim; ++d)
+                            for (unsigned int e = d + 1; e < dim; ++e, ++count)
+                              for (unsigned int f = 0; f < dim; ++f)
+                                jac_grad_sym[count][f] = jac_grad[f][d][e];
+                          data.first[my_q]
+                            .jacobian_gradients_non_inverse[i]
+                            .push_back(jac_grad_sym);
+                        }
                 }
             }
       }
@@ -2697,7 +2779,7 @@ namespace internal
           face_data[my_q].data_index_offsets.resize(face_type.size());
           std::vector<std::array<std::size_t, 2>> shift(
             data_faces_local.size());
-          shift[0][0] = n_constant_data;
+          shift[0][0] = 2 * n_constant_data;
           shift[0][1] = 0;
           for (unsigned int i = 1; i < data_faces_local.size(); ++i)
             {
@@ -2760,33 +2842,54 @@ namespace internal
                 ExtractCellHelper::get_jacobian_size(tria);
               for (const auto &it : data_faces_local[0].second.data)
                 {
+                  const std::size_t index = 2 * it.second;
+
                   // JxW values; invert previously applied scaling
                   for (unsigned int v = 0; v < VectorizedArrayType::size(); ++v)
-                    face_data[my_q].JxW_values[it.second][v] =
+                    face_data[my_q].JxW_values[index][v] =
                       it.first[2 * dim * dim + dim][v] *
                       Utilities::fixed_power<dim>(jac_size);
+                  face_data[my_q].JxW_values[index + 1] =
+                    face_data[my_q].JxW_values[index];
 
-                  // inverse Jacobians
+                  // inverse Jacobians at the first entry and Jacobians at the
+                  // second entry; the exterior data of boundary faces is zero
                   for (unsigned int i = 0; i < 2; ++i)
-                    for (unsigned int d = 0; d < dim; ++d)
-                      for (unsigned int e = 0; e < dim; ++e)
-                        for (unsigned int v = 0;
-                             v < VectorizedArrayType::size();
-                             ++v)
-                          face_data[my_q].jacobians[i][it.second][d][e][v] =
-                            it.first[i * dim * dim + d * dim + e][v];
+                    for (unsigned int v = 0; v < VectorizedArrayType::size();
+                         ++v)
+                      {
+                        Tensor<2, dim, Number> inv_jac;
+                        for (unsigned int d = 0; d < dim; ++d)
+                          for (unsigned int e = 0; e < dim; ++e)
+                            {
+                              inv_jac[d][e] =
+                                it.first[i * dim * dim + d * dim + e][v];
+                              face_data[my_q].jacobians[i][index][d][e][v] =
+                                inv_jac[d][e];
+                            }
+                        const Tensor<2, dim, Number> jac =
+                          determinant(inv_jac) != Number() ?
+                            transpose(invert(inv_jac)) :
+                            Tensor<2, dim, Number>();
+                        for (unsigned int d = 0; d < dim; ++d)
+                          for (unsigned int e = 0; e < dim; ++e)
+                            face_data[my_q].jacobians[i][index + 1][d][e][v] =
+                              jac[d][e];
+                      }
 
                   // normal vectors; invert previously applied scaling
                   for (unsigned int d = 0; d < dim; ++d)
                     for (unsigned int v = 0; v < VectorizedArrayType::size();
                          ++v)
-                      face_data[my_q].normal_vectors[it.second][d][v] =
+                      face_data[my_q].normal_vectors[index][d][v] =
                         it.first[2 * dim * dim + d][v] * jac_size;
+                  face_data[my_q].normal_vectors[index + 1] =
+                    face_data[my_q].normal_vectors[index];
                 }
             }
           else
             {
-              for (unsigned int i = 0; i < n_constant_data; ++i)
+              for (unsigned int i = 0; i < 2 * n_constant_data; ++i)
                 {
                   face_data[my_q].JxW_values[i] = face_data[0].JxW_values[i];
                   face_data[my_q].normal_vectors[i] =
