@@ -2021,10 +2021,16 @@ MatrixFree<dim, Number, VectorizedArrayType>::initialize_indices(
              ++fe_no)
           if ((additional_data.mapping_update_flags_inner_faces !=
                update_default) &&
-              (dof_handlers[no]->get_fe(fe_no).n_dofs_per_cell() == 0))
+              ((dof_handlers[no]->get_fe(fe_no).n_dofs_per_cell() == 0) ||
+               (dof_handlers[no]->get_fe(fe_no).n_dofs_per_face(0) > 0)))
             // disable overlapping of communication and computation if
             // FE_Nothing is used and face integrals are performed
-            // see #14342 and #14553.
+            // see #14342 and #14553. The same holds for elements with
+            // degrees of freedom shared between cells: an inner face is
+            // processed in the partition of the cell visited last, but
+            // the other cell can have ghost degrees of freedom, which the
+            // face integral would write to after the communication of the
+            // destination vector has started.
             overlap_communication_computation = false;
     }
 

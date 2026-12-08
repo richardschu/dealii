@@ -1,0 +1,7 @@
+Fixed: MatrixFree::loop() with integrals over inner faces lost contributions
+to ghost degrees of freedom in parallel for elements with degrees of freedom
+shared between cells, such as FE_SimplexBDM or FE_RaviartThomasNodal, because
+communication and computation were overlapped. The overlap is now disabled in
+this case.
+<br>
+(Richard Schussnig, 2026/12/08)
