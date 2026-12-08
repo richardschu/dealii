@@ -2030,7 +2030,7 @@ namespace internal
           const auto *const shape_gradients =
             &shape_data.shape_gradients_face(face_no, face_orientation, 0);
 
-          for (unsigned int c = 0; c < n_components; ++c)
+          for (unsigned int c = 0; c < n_components; c += 3)
             {
               if (!sum_into_values &&
                   !(integration_flag & EvaluationFlags::values))
