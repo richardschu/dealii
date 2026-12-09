@@ -350,8 +350,10 @@ FE_SimplexBDM<dim, spacedim>::FE_SimplexBDM(const unsigned int degree)
     }
 
   // Interior moments against the Nedelec space of the first kind of degree
-  // k-1: select a maximal set of candidates that is linearly independent of
-  // each other and of the face functionals, measured on the polynomial space.
+  // k-1: orthonormalize the candidates in L2 on the reference cell, dropping
+  // the linearly dependent ones, and select a maximal set of them that is
+  // linearly independent of the face functionals, measured on the polynomial
+  // space.
   if (this->n_dofs_per_cell() > n_faces * n_face_points)
     {
       const QGaussSimplex<dim> quadrature(degree + 1);
@@ -415,20 +417,59 @@ FE_SimplexBDM<dim, spacedim>::FE_SimplexBDM(const unsigned int degree)
             (void)independent;
           }
 
-        for (unsigned int m = 0; m < candidates[0].size(); ++m)
+        // Gram-Schmidt in the L2 inner product evaluated by the quadrature,
+        // twice for stability; the coefficients refer to the candidates
+        const unsigned int n_candidates = candidates[0].size();
+        std::vector<std::vector<Tensor<1, dim>>> ortho_values;
+        std::vector<std::vector<double>>         ortho_coefficients;
+        const auto inner = [&](const std::vector<Tensor<1, dim>> &a,
+                               const std::vector<Tensor<1, dim>> &b) {
+          double r = 0.;
+          for (unsigned int q = 0; q < n_q; ++q)
+            r += quadrature.weight(q) * (a[q] * b[q]);
+          return r;
+        };
+        for (unsigned int m = 0; m < n_candidates; ++m)
+          {
+            std::vector<Tensor<1, dim>> v(n_q);
+            for (unsigned int q = 0; q < n_q; ++q)
+              v[q] = candidates[q][m];
+            std::vector<double> c(n_candidates, 0.);
+            c[m]                     = 1.;
+            const double norm_before = std::sqrt(inner(v, v));
+            for (unsigned int pass = 0; pass < 2; ++pass)
+              for (unsigned int o = 0; o < ortho_values.size(); ++o)
+                {
+                  const double a = inner(v, ortho_values[o]);
+                  for (unsigned int q = 0; q < n_q; ++q)
+                    v[q] -= a * ortho_values[o][q];
+                  for (unsigned int j = 0; j < n_candidates; ++j)
+                    c[j] -= a * ortho_coefficients[o][j];
+                }
+            const double norm = std::sqrt(inner(v, v));
+            if (norm > 1e-10 * norm_before)
+              {
+                for (unsigned int q = 0; q < n_q; ++q)
+                  v[q] /= norm;
+                for (unsigned int j = 0; j < n_candidates; ++j)
+                  c[j] /= norm;
+                ortho_values.push_back(std::move(v));
+                ortho_coefficients.push_back(std::move(c));
+              }
+          }
+
+        for (unsigned int m = 0; m < ortho_values.size(); ++m)
           {
             Vector<double> row(n_dofs);
             for (unsigned int q = 0; q < n_q; ++q)
               for (unsigned int j = 0; j < n_dofs; ++j)
-                row[j] +=
-                  quadrature.weight(q) * (poly_values[q][j] * candidates[q][m]);
+                row[j] += quadrature.weight(q) *
+                          (poly_values[q][j] * ortho_values[m][q]);
             if (row.l2_norm() > 1e-12 && add_if_independent(row))
               {
-                std::vector<Tensor<1, dim>> test(n_q);
-                for (unsigned int q = 0; q < n_q; ++q)
-                  test[q] = candidates[q][m];
-                interior_test_functions.push_back(test);
-                interior_test_function_indices.push_back(m);
+                interior_test_functions.push_back(ortho_values[m]);
+                interior_test_function_coefficients.push_back(
+                  ortho_coefficients[m]);
               }
           }
       }
@@ -812,21 +853,26 @@ FE_SimplexBDM<dim, spacedim>::get_restriction_matrix(
 
               // interior moments, integrated on the child with the
               // transformation x = A x_child + b, dx = |det(A)| dx_child
-              for (unsigned int m = 0;
-                   m < interior_test_function_indices.size();
-                   ++m)
-                for (unsigned int q = 0; q < quadrature.size(); ++q)
-                  {
-                    const Point<dim> x =
-                      Point<dim>(A * quadrature.point(q)) + b;
-                    const Tensor<1, dim> test =
-                      internal::FE_SimplexBDM::nedelec_candidates<dim>(
-                        this->degree, x)[interior_test_function_indices[m]];
-                    const double JxW = quadrature.weight(q) * std::abs(det_A);
-                    for (unsigned int j = 0; j < n; ++j)
-                      R(n_face_dofs + m, j) +=
-                        (u_child(j, quadrature.point(q)) * test) * JxW;
-                  }
+              for (unsigned int q = 0; q < quadrature.size(); ++q)
+                {
+                  const Point<dim> x = Point<dim>(A * quadrature.point(q)) + b;
+                  const std::vector<Tensor<1, dim>> candidates =
+                    internal::FE_SimplexBDM::nedelec_candidates<dim>(
+                      this->degree, x);
+                  const double JxW = quadrature.weight(q) * std::abs(det_A);
+                  for (unsigned int m = 0;
+                       m < interior_test_function_coefficients.size();
+                       ++m)
+                    {
+                      Tensor<1, dim> test;
+                      for (unsigned int c = 0; c < candidates.size(); ++c)
+                        test += interior_test_function_coefficients[m][c] *
+                                candidates[c];
+                      for (unsigned int j = 0; j < n; ++j)
+                        R(n_face_dofs + m, j) +=
+                          (u_child(j, quadrature.point(q)) * test) * JxW;
+                    }
+                }
 
               for (unsigned int i = 0; i < n; ++i)
                 for (unsigned int j = 0; j < n; ++j)

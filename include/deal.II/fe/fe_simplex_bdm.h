@@ -136,10 +136,12 @@ private:
   std::vector<std::vector<Tensor<1, dim>>> interior_test_functions;
 
   /**
-   * Indices of the Nedelec test functions of the interior moments within the
-   * list of candidates.
+   * Coefficients of the Nedelec test functions of the interior moments with
+   * respect to the list of candidates, indexed by [moment][candidate]. The
+   * test functions are orthonormal in $L^2$ on the reference cell, which
+   * keeps the interior shape functions well conditioned.
    */
-  std::vector<unsigned int> interior_test_function_indices;
+  std::vector<std::vector<double>> interior_test_function_coefficients;
 
   /**
    * Mutex for the lazy computation of the prolongation matrices.
