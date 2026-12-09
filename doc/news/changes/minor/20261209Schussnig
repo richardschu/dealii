@@ -1,0 +1,7 @@
+Fixed: MatrixFreeTools::compute_diagonal() with face integrals now includes
+the coupling between the two sides of an interior face for degrees of freedom
+shared by both cells, as for continuous and H(div) conforming elements, e.g.,
+FE_RaviartThomasNodal and FE_SimplexBDM. Before, only the contributions of
+each side alone entered the diagonal.
+<br>
+(Richard Schussnig, 2026/12/09)

@@ -797,6 +797,8 @@ namespace MatrixFreeTools
         , matrix_free(nullptr)
         , dofs_per_component(0)
         , n_components(0)
+        , dof_handler_index(0)
+        , dof_signs_needed(false)
       {}
 
       ComputeDiagonalHelper(const ComputeDiagonalHelper &)
@@ -804,13 +806,16 @@ namespace MatrixFreeTools
         , matrix_free(nullptr)
         , dofs_per_component(0)
         , n_components(0)
+        , dof_handler_index(0)
+        , dof_signs_needed(false)
       {}
 
       void
       initialize(
         FEEvaluationType                                   &phi,
         const MatrixFree<dim, Number, VectorizedArrayType> &matrix_free,
-        const unsigned int                                  n_components)
+        const unsigned int                                  n_components,
+        const unsigned int                                  dof_handler_index)
       {
         // if we are in hp mode and the number of unknowns changed, we must
         // clear the map of entries
@@ -821,10 +826,43 @@ namespace MatrixFreeTools
             dofs_per_component =
               phi.get_shape_info().dofs_per_component_on_cell;
           }
-        this->n_components  = n_components;
-        this->dofs_per_cell = n_components * dofs_per_component;
-        this->phi           = &phi;
-        this->matrix_free   = &matrix_free;
+        this->n_components      = n_components;
+        this->dofs_per_cell     = n_components * dofs_per_component;
+        this->phi               = &phi;
+        this->matrix_free       = &matrix_free;
+        this->dof_handler_index = dof_handler_index;
+
+        // H(div) and H(curl) conforming elements: the basis vectors are set
+        // in terms of the shape functions of the reference cell, whose signs
+        // differ from the ones of the global shape functions for some faces
+        // and lines. This matters for DoFs shared by the two cells of a face.
+        dof_signs_needed = false;
+        if (is_face)
+          {
+            const auto &fe = matrix_free.get_dof_handler(dof_handler_index)
+                               .get_fe(phi.get_active_fe_index());
+            for (unsigned int base = 0; base < fe.n_base_elements(); ++base)
+              if (dynamic_cast<const FE_PolyTensor<dim> *>(
+                    &fe.base_element(base)) != nullptr)
+                dof_signs_needed = true;
+          }
+
+        if (dof_signs_needed)
+          {
+            const auto        &dof_info = phi.get_dof_info();
+            const unsigned int first_selected_component =
+              phi.get_first_selected_component();
+            const unsigned int component_in_base =
+              first_selected_component -
+              dof_info.start_components
+                [dof_info.component_to_base_index[first_selected_component]];
+            const auto &numbering =
+              phi.get_shape_info().lexicographic_numbering;
+            lexicographic_numbering.assign(
+              numbering.begin() + component_in_base * dofs_per_component,
+              numbering.begin() +
+                (component_in_base + n_components) * dofs_per_component);
+          }
       }
 
       void
@@ -1154,6 +1192,11 @@ namespace MatrixFreeTools
 
             for (unsigned int i = 0; i < c_pool.row.size() - 1; ++i)
               {
+                // DoFs constrained to zero are collected in a row with an
+                // invalid index, which distribute_local_to_global() skips
+                if (c_pool.row_lid_to_gid[i] == numbers::invalid_unsigned_int)
+                  continue;
+
                 if ((c_pool.row[i + 1] - c_pool.row[i]) > 1)
                   {
                     use_fast_path = false;
@@ -1172,6 +1215,22 @@ namespace MatrixFreeTools
           }
 
         this->has_simple_constraints_ = use_fast_path;
+
+        if (dof_signs_needed)
+          for (unsigned int v = 0; v < n_lanes_filled; ++v)
+            {
+              const auto cell_iterator =
+                matrix_free.get_cell_iterator(cells[v] / n_lanes,
+                                              cells[v] % n_lanes,
+                                              dof_handler_index);
+              FETools::get_dof_sign_changes(
+                cell_iterator->get_fe(),
+                typename Triangulation<dim>::cell_iterator(cell_iterator),
+                dof_signs_cell);
+              dof_signs[v].resize(dofs_per_cell);
+              for (unsigned int j = 0; j < dofs_per_cell; ++j)
+                dof_signs[v][j] = dof_signs_cell[lexicographic_numbering[j]];
+            }
       }
 
       void
@@ -1259,6 +1318,57 @@ namespace MatrixFreeTools
           dof_values[j] = VectorizedArrayType();
       }
 
+      /**
+       * On an interior face, the DoF of the basis vector @p i of @p other,
+       * the helper of the cell on the other side of the face, may also be a
+       * DoF of the cell of this helper (continuous and H(div) conforming
+       * elements). Set the corresponding entry of the basis vector of this
+       * cell, so that the column of the face matrix contains the coupling
+       * between both sides. Requires simple constraints.
+       */
+      void
+      add_shared_basis_vector(const ComputeDiagonalHelper &other,
+                              const unsigned int           i)
+      {
+        const unsigned int n_fe_components =
+          phi->get_dof_info().start_components.back();
+        const unsigned int comp =
+          n_fe_components == 1 ? i / dofs_per_component : 0;
+        const unsigned int i_comp =
+          n_fe_components == 1 ? (i % dofs_per_component) : i;
+
+        VectorizedArrayType *dof_values = phi->begin_dof_values();
+        for (unsigned int v = 0; v < n_lanes_filled; ++v)
+          {
+            const auto &other_pool = other.c_pools[v];
+            const auto &c_pool     = c_pools[v];
+            for (unsigned int jj = other_pool.inverse_lookup_rows[i_comp];
+                 jj < other_pool.inverse_lookup_rows[i_comp + 1];
+                 ++jj)
+              {
+                const unsigned int index =
+                  other_pool.row_lid_to_gid
+                    [other_pool.inverse_lookup_origins[jj].first];
+                if (index == numbers::invalid_unsigned_int)
+                  continue;
+
+                // the rows are sorted by their index
+                const auto row = std::lower_bound(c_pool.row_lid_to_gid.begin(),
+                                                  c_pool.row_lid_to_gid.end(),
+                                                  index);
+                if (row == c_pool.row_lid_to_gid.end() || *row != index)
+                  continue;
+
+                const unsigned int j = comp * dofs_per_component +
+                                       c_pool.col[c_pool.row[std::distance(
+                                         c_pool.row_lid_to_gid.begin(), row)]];
+                dof_values[j][v] =
+                  (dof_signs_needed ? dof_signs[v][j] : Number(1.)) *
+                  (other.dof_signs_needed ? other.dof_signs[v][i] : Number(1.));
+              }
+          }
+      }
+
       void
       submit()
       {
@@ -1340,6 +1450,14 @@ namespace MatrixFreeTools
       unsigned int dofs_per_component;
       unsigned int dofs_per_cell;
       unsigned int n_components;
+      unsigned int dof_handler_index;
+
+      // signs of the global shape functions relative to the ones of the
+      // reference cell, for each lane in the numbering of FEEvaluation
+      bool                                     dof_signs_needed;
+      std::vector<unsigned int>                lexicographic_numbering;
+      std::array<std::vector<Number>, n_lanes> dof_signs;
+      std::vector<double>                      dof_signs_cell;
 
       unsigned int i;
 
@@ -2190,7 +2308,10 @@ namespace MatrixFreeTools
           helpers.resize(n_blocks);
 
           for (unsigned int b = 0; b < n_blocks; ++b)
-            helpers[b].initialize(*phi[b], matrix_free, data.n_components[b]);
+            helpers[b].initialize(*phi[b],
+                                  matrix_free,
+                                  data.n_components[b],
+                                  data.dof_numbers[b]);
 
           for (unsigned int batch = range.first; batch < range.second; ++batch)
             {
@@ -2221,6 +2342,10 @@ namespace MatrixFreeTools
                           helpers[bb].prepare_basis_vector(i);
                         else
                           helpers[bb].zero_basis_vector();
+
+                      // interior faces: DoFs shared by both cells
+                      if (data.is_face && n_blocks == 2)
+                        helpers[1 - b].add_shared_basis_vector(helpers[b], i);
 
                       data.op_compute(phi);
                       helpers[b].submit();
