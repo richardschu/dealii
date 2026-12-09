@@ -1,0 +1,7 @@
+Fixed: MGTwoLevelTransfer::interpolate() set up with MatrixFree objects now
+keeps the ghost values of the source vector if they had been imported before
+the call, as the other transfer operations do. Before, they were zeroed out,
+so that a cell loop reading the source vector afterwards accessed ghost
+values that had not been imported.
+<br>
+(Richard Schussnig, 2026/12/09)

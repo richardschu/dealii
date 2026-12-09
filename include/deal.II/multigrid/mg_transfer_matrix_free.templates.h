@@ -3697,7 +3697,9 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
 {
   if (matrix_free_data.get() != nullptr)
     {
-      src.update_ghost_values();
+      const bool src_ghosts_have_been_set = src.has_ghost_elements();
+      if (src_ghosts_have_been_set == false)
+        src.update_ghost_values();
       for (unsigned int comp = 0; comp < n_components; ++comp)
         {
           internal::FEEvaluationNoConstraints<dim, Number> eval_fine(
@@ -3745,7 +3747,8 @@ MGTwoLevelTransfer<dim, VectorType>::interpolate(VectorType       &dst,
               eval_coarse.set_dof_values(dst);
             }
         }
-      src.zero_out_ghost_values();
+      if (src_ghosts_have_been_set == false)
+        src.zero_out_ghost_values();
       dst.zero_out_ghost_values();
     }
   else

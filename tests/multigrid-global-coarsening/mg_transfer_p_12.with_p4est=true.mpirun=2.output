@@ -1,0 +1,23 @@
+
+DEAL:0::Testing FE_Q<2>(2) <-> FE_Q<2>(1)
+DEAL:0::Source vector without ghost values, after interpolate(): without ghost values
+DEAL:0::Source vector with ghost values, after interpolate(): with ghost values
+DEAL:0::Difference of results: 0.0000000
+DEAL:0::
+DEAL:0::Testing FE_Q<3>(2) <-> FE_Q<3>(1)
+DEAL:0::Source vector without ghost values, after interpolate(): without ghost values
+DEAL:0::Source vector with ghost values, after interpolate(): with ghost values
+DEAL:0::Difference of results: 0.0000000
+DEAL:0::
+
+DEAL:1::Testing FE_Q<2>(2) <-> FE_Q<2>(1)
+DEAL:1::Source vector without ghost values, after interpolate(): without ghost values
+DEAL:1::Source vector with ghost values, after interpolate(): with ghost values
+DEAL:1::Difference of results: 0.0000000
+DEAL:1::
+DEAL:1::Testing FE_Q<3>(2) <-> FE_Q<3>(1)
+DEAL:1::Source vector without ghost values, after interpolate(): without ghost values
+DEAL:1::Source vector with ghost values, after interpolate(): with ghost values
+DEAL:1::Difference of results: 0.0000000
+DEAL:1::
+
